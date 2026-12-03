@@ -3,6 +3,7 @@
 #include "core/snapshot.hpp"
 
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <print>
 #include <string>
@@ -14,28 +15,38 @@ namespace {
 struct Args {
   std::string sub;
   std::filesystem::path repo = ".";
-  bool verbose = false;
 };
 
 Args parse(int argc, char **argv) {
   Args a;
 
   if (argc < 2) {
-    std::println(stderr,
-                 "usage: qdcg-index <build|reindex|stats> [--repo PATH]");
+    // clang-format off
+    std::println(stderr, "usage: {} <build|reindex|stats> [--repo PATH]", argv[0]);
+    std::println(stderr, "\nOptions:");
+    std::println(stderr, "  --repo PATH       Repository root (default: \".\")");
+    // clang-format on
+
     std::exit(2);
   }
 
   a.sub = argv[1];
 
   for (int i = 2; i < argc; ++i) {
-    std::string s = argv[i];
-    if (s == "--repo" && i + 1 < argc)
+    std::string_view s = argv[i];
+
+    if (s == "--repo" && i + 1 < argc) {
       a.repo = argv[++i];
-    else if (s == "-v" || s == "--verbose")
-      a.verbose = true;
+
+      if (!std::filesystem::exists(a.repo)) {
+        std::println(stderr, "directory \"{}\" does not exist",
+                     a.repo.generic_string());
+        std::exit(2);
+      }
+    }
+
     else {
-      std::println("unknown agr: {}", s);
+      std::println("unknown arg: {}", s);
       std::exit(2);
     }
   }
@@ -173,7 +184,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  catch (const std::exception &e) { // temporary catch-all
+  catch (const std::exception &e) {
     std::println(stderr, "qdcg-index: {}", e.what());
     return 1;
   }
