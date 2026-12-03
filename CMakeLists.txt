@@ -63,15 +63,19 @@ endif()
 
 # protobuf schemas
 
-set(QDCG_PROTO_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/proto)
+set(PROTO_SRC_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/proto)
+
 set(QDCG_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.cc)
 set(QDCG_PROTO_HDR  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.h)
 
+set(SCIP_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/scip.pb.cc)
+set(SCIP_PROTO_HDR  ${CMAKE_CURRENT_BINARY_DIR}/generated/scip.pb.h)
+
 protobuf_generate(
     LANGUAGE cpp
-    IMPORT_DIRS ${QDCG_PROTO_DIR}
+    IMPORT_DIRS ${PROTO_SRC_DIR}
     PROTOC_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated
-    PROTOS ${QDCG_PROTO_DIR}/qdcg.proto
+    PROTOS ${PROTO_SRC_DIR}/qdcg.proto ${PROTO_SRC_DIR}/scip.proto
     OUT_VAR QDCG_PROTO_GENERATED_SRCS
 )
 
@@ -95,7 +99,7 @@ target_include_directories(qdcg-core
         ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
     PRIVATE
         ${CMAKE_CURRENT_BINARY_DIR}/generated
-        ${QDCG_PROTO_DIR}
+        ${PROTO_SRC_DIR}
 )
 
 target_link_libraries(qdcg-core
@@ -180,7 +184,7 @@ if(QDCG_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
         PRIVATE
             ${CMAKE_CURRENT_BINARY_DIR}/generated
-            ${QDCG_PROTO_DIR}
+            ${PROTO_SRC_DIR}
     )
 
     include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
