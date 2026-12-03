@@ -124,7 +124,7 @@ target_compile_options(qdcg-core PRIVATE
         -O2 -g0>
 
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
-  )
+)
 
 # index executable
 
@@ -140,7 +140,23 @@ target_compile_options(qdcg-index PRIVATE
         -O2 -g0>
 
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
-  )
+)
+
+# query executable
+
+add_executable(qdcg-query cpp/apps/query.cpp)
+
+target_link_libraries(qdcg-query PRIVATE qdcg-core)
+
+target_compile_options(qdcg-query PRIVATE
+    $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
+
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O2 -g0>
+
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+)
 
 # tests
 
