@@ -1,12 +1,11 @@
 #include "core/query_engine.hpp"
 #include "core/graph.hpp"
-#include "nlohmann/json_fwd.hpp"
 
-#include <deque>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,7 +73,7 @@ struct FindDefResult {
   std::vector<Definition> defs;
 };
 
-nlohmann::json to_json(const FindDefResult &fdres) {
+nlohmann::ordered_json to_json(const FindDefResult &fdres) {
   nlohmann::ordered_json j = nlohmann::ordered_json::array(); // FindDefResult
 
   for (const auto &d : fdres.defs) {
@@ -112,7 +111,7 @@ struct FindRefsResult {
   std::vector<ReferencedFile> referenced_files;
 };
 
-nlohmann::json to_json(const FindRefsResult &frres) {
+nlohmann::ordered_json to_json(const FindRefsResult &frres) {
   nlohmann::ordered_json j = nlohmann::ordered_json::array(); // FindRefsResult
 
   for (const auto &rf : frres.referenced_files) {
@@ -127,7 +126,7 @@ nlohmann::json to_json(const FindRefsResult &frres) {
       }; // Reference
 
       if (r.snippet.has_value()) {
-        rfs.push_back(r.snippet);
+        rfs.push_back(*r.snippet);
       }
 
       jrf["references"].push_back(std::move(rfs));
@@ -159,7 +158,7 @@ struct CallGraphResult {
   std::vector<CGEdge> edges;
 };
 
-nlohmann::json to_json(const CallGraphResult &cgres) {
+nlohmann::ordered_json to_json(const CallGraphResult &cgres) {
   nlohmann::ordered_json j = {
       {"nodes", nlohmann::ordered_json::array()},
       {"edges", nlohmann::ordered_json::array()},
@@ -199,8 +198,9 @@ struct FileContextResult {
   std::vector<FCtxNode> nodes;
 };
 
-nlohmann::json to_json(const FileContextResult &fcres) {
-  nlohmann::ordered_json j; // FileContextResult
+nlohmann::ordered_json to_json(const FileContextResult &fcres) {
+  nlohmann::ordered_json j =
+      nlohmann::ordered_json::object(); // FileContextResult
 
   for (const auto &n : fcres.nodes) {
     nlohmann::ordered_json jfcn = {
@@ -227,8 +227,8 @@ struct QueryResponse {
       results;
 };
 
-nlohmann::json to_json(const QueryResponse &qres) {
-  nlohmann::ordered_json j;
+nlohmann::ordered_json to_json(const QueryResponse &qres) {
+  nlohmann::ordered_json j = nlohmann::ordered_json::object();
 
   j["format_version"] = qres.format_version;
   j["op"] = qres.op;
@@ -241,7 +241,7 @@ nlohmann::json to_json(const QueryResponse &qres) {
         if constexpr (std::is_same_v<T, ErrorResult>) {
           j["error"] = r;
         } else {
-          j["results"] = std::move(to_json(r));
+          j["results"] = to_json(r);
         }
       },
       qres.results);
@@ -251,8 +251,9 @@ nlohmann::json to_json(const QueryResponse &qres) {
 
 } // namespace
 
-nlohmann::json QueryEngine::find_def(std::string_view symbol,
-                                     int64_t context [[gnu::unused]]) const {
+nlohmann::ordered_json QueryEngine::find_def(std::string_view symbol,
+                                             int64_t context
+                                             [[gnu::unused]]) const {
   std::vector<NodeId> candidates;
 
   auto exact = graph.find_exact(symbol);
@@ -305,8 +306,9 @@ nlohmann::json QueryEngine::find_def(std::string_view symbol,
   return jres;
 }
 
-nlohmann::json QueryEngine::find_refs(std::string_view symbol,
-                                      int64_t context [[gnu::unused]]) const {
+nlohmann::ordered_json QueryEngine::find_refs(std::string_view symbol,
+                                              int64_t context
+                                              [[gnu::unused]]) const {
   std::vector<NodeId> targets;
 
   auto exact = graph.find_exact(symbol);
@@ -385,8 +387,8 @@ nlohmann::json QueryEngine::find_refs(std::string_view symbol,
   });
 }
 
-nlohmann::json QueryEngine::call_graph(std::string_view symbol,
-                                       int64_t context) const {
+nlohmann::ordered_json QueryEngine::call_graph(std::string_view symbol,
+                                               int64_t context) const {
   std::vector<NodeId> seeds;
 
   auto exact = graph.find_exact(symbol);
@@ -485,8 +487,11 @@ nlohmann::json QueryEngine::call_graph(std::string_view symbol,
   });
 }
 
-nlohmann::json QueryEngine::file_context(std::string_view path) const {
-  auto hits = graph.find_exact(path);
+nlohmann::ordered_json QueryEngine::file_context(std::string_view path) const {
+  std::string normalized =
+      std::filesystem::path(path).lexically_normal().generic_string();
+
+  auto hits = graph.find_exact(normalized);
 
   NodeId file_node_id = kInvalidNodeId;
 
@@ -544,7 +549,7 @@ nlohmann::json QueryEngine::file_context(std::string_view path) const {
   });
 }
 
-nlohmann::json QueryEngine::exec_query(const Query &q) const {
+nlohmann::ordered_json QueryEngine::exec_query(const Query &q) const {
   if (q.op == "find_def")
     return find_def(q.symbol, q.context);
 
