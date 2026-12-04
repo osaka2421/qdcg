@@ -7,4 +7,5 @@ build/
 build-release/
 compile_commands.json
 
-Dockerfile
+AGENTS.md
+.pi/
