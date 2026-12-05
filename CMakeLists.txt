@@ -128,6 +128,9 @@ target_compile_options(qdcg-core PRIVATE
         -O2 -g0>
 
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -Werror>
 )
 
 # index executable
