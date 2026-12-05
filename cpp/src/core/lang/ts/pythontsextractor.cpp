@@ -1,4 +1,5 @@
 #include "core/lang/ts/pythontsextractor.hpp"
+#include "core/errors.hpp"
 #include "core/lang/ts/cursor.hpp"
 
 #include <cstdint>
@@ -140,13 +141,10 @@ PythonTSExtractor::module_name(const std::filesystem::path &abs_path) const {
 }
 
 std::vector<Node>
-PythonTSExtractor::extract(const std::filesystem::path &abs_path,
-                           std::string &error) {
+PythonTSExtractor::extract(const std::filesystem::path &abs_path) {
   std::ifstream in(abs_path, std::ios::binary);
-  if (!in) {
-    error = "cannot open";
-    return {};
-  }
+  if (!in)
+    throw errors::extraction_error("cannot open " + abs_path.string());
 
   std::string source((std::istreambuf_iterator<char>(in)),
                      std::istreambuf_iterator<char>());
@@ -160,18 +158,15 @@ PythonTSExtractor::extract(const std::filesystem::path &abs_path,
   TSTree *tree =
       ts_parser_parse_string(parser, nullptr, source.c_str(),
                              static_cast<std::uint32_t>(source.size()));
-  if (!tree) {
-    error = "parse failed";
-    return {};
-  }
+  if (!tree)
+    throw errors::extraction_error("parse failed for " + abs_path.string());
 
   TSNode root = ts_tree_root_node(tree);
-  // TODO handle syntax errors
-  /*
+
   if (ts_node_has_error(root)) {
-    //...
+    ts_tree_delete(tree);
+    throw errors::extraction_error("syntax errors in " + abs_path.string());
   }
-  */
 
   std::vector<Node> nodes;
 

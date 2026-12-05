@@ -1,3 +1,4 @@
+#include "core/errors.hpp"
 #include "core/graph.hpp"
 #include "core/lang/ts/pythontsextractor.hpp"
 
@@ -26,12 +27,10 @@ TEST_CASE("PythonTSExtractor: hello world") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  std::string err;
-  auto nodes = ex.extract(file, err);
+  auto nodes = ex.extract(file);
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(err.empty());
   REQUIRE(nodes.size() == 1);
   CHECK(nodes[0].name == "main");
   CHECK(nodes[0].kind == NodeKind::Function);
@@ -57,9 +56,8 @@ TEST_CASE("PythonTSExtractor: class with method vs function") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  std::string err;
 
-  auto nodes = ex.extract(file, err);
+  auto nodes = ex.extract(file);
 
   std::filesystem::remove_all(repo);
 
@@ -95,13 +93,44 @@ TEST_CASE("PythonTSExtractor: function-local variables vs global variables") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  std::string err;
 
-  auto nodes = ex.extract(file, err);
+  auto nodes = ex.extract(file);
 
   std::filesystem::remove_all(repo);
 
   CHECK(nodes.size() == 2);
   CHECK(nodes[0].kind == NodeKind::Variable);
   CHECK(nodes[1].kind == NodeKind::Function);
+}
+
+TEST_CASE("PythonTSExtractor: syntax error throws extraction_error") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-syntax";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  auto file = repo / "broken.py";
+
+  {
+    std::ofstream f(file);
+    f << "def broken(:\n"
+         "    pass\n";
+  }
+
+  lang::ts::PythonTSExtractor ex(repo);
+
+  CHECK_THROWS_AS(ex.extract(file), errors::extraction_error);
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("PythonTSExtractor: missing file throws extraction_error") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-missing";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  lang::ts::PythonTSExtractor ex(repo);
+
+  CHECK_THROWS_AS(ex.extract(repo / "missing.py"), errors::extraction_error);
+
+  std::filesystem::remove_all(repo);
 }

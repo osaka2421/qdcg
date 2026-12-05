@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace qdcg::core {
 
@@ -15,12 +18,21 @@ enum class BuildStatus : std::uint8_t {
   Unchanged,
   Built,
   Reindexed,
+  UnchangedWithWarnings,
+  BuiltWithWarnings,
+  ReindexedWithWarnings,
+};
+
+struct IndexWarning {
+  std::string path;
+  std::string message;
 };
 
 struct IndexResult {
   BuildStatus status = BuildStatus::Failed;
   std::string snapshot_filename = "";
   std::string error = "";
+  std::vector<IndexWarning> warnings;
 };
 
 IndexResult build_full(const IndexOptions &opts);

@@ -14,8 +14,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <fstream>
-#include <print>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -118,7 +118,8 @@ get_source_files(const std::filesystem::path &repo) {
   return files;
 }
 
-Graph build_graph_from_repo(const std::filesystem::path &repo) {
+Graph build_graph_from_repo(const std::filesystem::path &repo,
+                            std::vector<IndexWarning> &warnings) {
   namespace fs = std::filesystem;
 
   auto files = get_source_files(repo);
@@ -149,7 +150,11 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
       if (!extractor)
         continue;
 
-      per_file_nodes[i] = extractor->extract(files[i], per_file_errors[i]);
+      try {
+        per_file_nodes[i] = extractor->extract(files[i]);
+      } catch (const std::exception &e) {
+        per_file_errors[i] = e.what();
+      }
     }
   };
 
@@ -195,8 +200,10 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
   }
   for (std::size_t i = 0; i < files.size(); ++i) {
     if (!per_file_errors[i].empty()) {
-      std::println(stderr, "WARN: {}: {}", files[i].string(),
-                   per_file_errors[i]);
+      warnings.push_back({
+          .path = fs::relative(files[i], repo).generic_string(),
+          .message = per_file_errors[i],
+      });
       continue;
     }
 
@@ -271,10 +278,12 @@ IndexResult build_full(const IndexOptions &opts) {
   std::filesystem::create_directories(opts.qdcg_dir, ec);
   if (ec)
     return {.status = BuildStatus::Failed,
-            .error = "cannot create " + opts.qdcg_dir.string() + ": " +
-                     ec.message()};
+            .error =
+                "cannot create " + opts.qdcg_dir.string() + ": " + ec.message(),
+            .warnings = {}};
 
-  Graph g = build_graph_from_repo(opts.repo);
+  std::vector<IndexWarning> warnings;
+  Graph g = build_graph_from_repo(opts.repo, warnings);
   g.build_indexes();
 
   std::string merkle = merkle_root(g.files);
@@ -288,8 +297,10 @@ IndexResult build_full(const IndexOptions &opts) {
       manifest.snapshots.front() == filename.string()) {
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
-    return {.status = BuildStatus::Unchanged,
-            .snapshot_filename = filename.string()};
+    return {.status = warnings.empty() ? BuildStatus::Unchanged
+                                       : BuildStatus::UnchangedWithWarnings,
+            .snapshot_filename = filename.string(),
+            .warnings = std::move(warnings)};
   }
 
   snapshot_save(g, snap_path);
@@ -321,7 +332,10 @@ IndexResult build_full(const IndexOptions &opts) {
 
   manifest.save(manifest_path);
 
-  return {.status = BuildStatus::Built, .snapshot_filename = filename.string()};
+  return {.status = warnings.empty() ? BuildStatus::Built
+                                     : BuildStatus::BuiltWithWarnings,
+          .snapshot_filename = filename.string(),
+          .warnings = std::move(warnings)};
 }
 
 IndexResult build_incremental(const IndexOptions &opts) {
@@ -331,7 +345,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
   fs::create_directories(opts.qdcg_dir, ec);
   if (ec)
     return {.status = BuildStatus::Failed,
-            .error = "cannot create " + opts.qdcg_dir.string()};
+            .error = "cannot create " + opts.qdcg_dir.string(),
+            .warnings = {}};
 
   auto manifest_path = opts.qdcg_dir / "manifest.json";
   Manifest manifest;
@@ -373,7 +388,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
     manifest.save(manifest_path);
 
     return {.status = BuildStatus::Unchanged,
-            .snapshot_filename = manifest.snapshots.front()};
+            .snapshot_filename = manifest.snapshots.front(),
+            .warnings = {}};
   }
 
   std::unordered_map<FileId, std::vector<const Node *>> nodes_by_file;
@@ -421,8 +437,47 @@ IndexResult build_incremental(const IndexOptions &opts) {
     file_ids[i] = fid;
   }
 
+  std::vector<std::vector<Node>> per_file_nodes(disk_files.size());
+  std::vector<std::string> per_file_errors(disk_files.size());
+  std::vector<IndexWarning> warnings;
+
+  const unsigned n_threads = std::max(1u, std::thread::hardware_concurrency());
+  std::atomic<std::size_t> next{0};
+
+  auto worker = [&] {
+    while (true) {
+      std::size_t i = next.fetch_add(1);
+
+      if (i >= disk_files.size())
+        break;
+
+      if (!changed_paths.contains(new_records[i].path))
+        continue;
+
+      auto extractor = lang::ts::make_extractor_for(opts.repo, disk_files[i]);
+      if (!extractor)
+        continue;
+
+      try {
+        per_file_nodes[i] = extractor->extract(disk_files[i]);
+      } catch (const std::exception &e) {
+        per_file_errors[i] = e.what();
+      }
+    }
+  };
+
+  std::vector<std::thread> threads;
+  threads.reserve(n_threads - 1);
+
+  for (unsigned t = 1; t < n_threads; ++t)
+    threads.emplace_back(worker);
+
+  worker();
+
+  for (auto &t : threads)
+    t.join();
+
   for (std::size_t i = 0; i < disk_files.size(); ++i) {
-    const auto &abs_path = disk_files[i];
     FileId fid = file_ids[i];
 
     bool unchanged = !changed_paths.contains(new_records[i].path);
@@ -441,19 +496,15 @@ IndexResult build_incremental(const IndexOptions &opts) {
             {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
       }
     } else {
-      auto extractor = lang::ts::make_extractor_for(opts.repo, abs_path);
-      if (!extractor)
-        continue;
-
-      std::string err;
-      auto nodes = extractor->extract(abs_path, err);
-
-      if (!err.empty()) {
-        std::println(stderr, "WARN: {}: {}", abs_path.string(), err);
+      if (!per_file_errors[i].empty()) {
+        warnings.push_back({
+            .path = new_records[i].path,
+            .message = per_file_errors[i],
+        });
         continue;
       }
 
-      for (auto &n : nodes) {
+      for (auto &n : per_file_nodes[i]) {
         n.file_id = fid;
         NodeId new_nid = new_graph.add_node(std::move(n));
         new_graph.add_edge(
@@ -471,8 +522,10 @@ IndexResult build_incremental(const IndexOptions &opts) {
   if (manifest.snapshots.front() == filename.string()) {
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
-    return {.status = BuildStatus::Unchanged,
-            .snapshot_filename = filename.string()};
+    return {.status = warnings.empty() ? BuildStatus::Unchanged
+                                       : BuildStatus::UnchangedWithWarnings,
+            .snapshot_filename = filename.string(),
+            .warnings = std::move(warnings)};
   }
 
   snapshot_save(new_graph, snap_path);
@@ -502,8 +555,10 @@ IndexResult build_incremental(const IndexOptions &opts) {
   }
 
   manifest.save(manifest_path);
-  return {.status = BuildStatus::Reindexed,
-          .snapshot_filename = filename.string()};
+  return {.status = warnings.empty() ? BuildStatus::Reindexed
+                                     : BuildStatus::ReindexedWithWarnings,
+          .snapshot_filename = filename.string(),
+          .warnings = std::move(warnings)};
 }
 
 } // namespace qdcg::core

@@ -60,4 +60,10 @@ public:
       : std::logic_error("invariant violation: " + what) {}
 };
 
+struct extraction_error : public std::runtime_error {
+public:
+  explicit extraction_error(const std::string &what)
+      : std::runtime_error("extraction failed: " + what) {}
+};
+
 } // namespace qdcg::core::errors

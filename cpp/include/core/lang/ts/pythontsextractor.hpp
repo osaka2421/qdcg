@@ -13,8 +13,7 @@ public:
 
   std::string module_name(const std::filesystem::path &abs_path) const override;
 
-  std::vector<Node> extract(const std::filesystem::path &abs_path,
-                            std::string &error) override;
+  std::vector<Node> extract(const std::filesystem::path &abs_path) override;
 };
 
 } // namespace qdcg::core::lang::ts

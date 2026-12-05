@@ -22,8 +22,7 @@ public:
   virtual std::string
   module_name(const std::filesystem::path &abs_path) const = 0;
 
-  virtual std::vector<Node> extract(const std::filesystem::path &abs_path,
-                                    std::string &error) = 0;
+  virtual std::vector<Node> extract(const std::filesystem::path &abs_path) = 0;
 
 protected:
   const std::filesystem::path &repo_root() const { return repo_root_; }

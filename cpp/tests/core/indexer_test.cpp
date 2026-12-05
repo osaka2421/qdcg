@@ -186,6 +186,60 @@ TEST_CASE("build_incremental: falls back to full on missing manifest") {
   fs::remove_all(repo);
 }
 
+TEST_CASE("indexer: build_full returns warnings for syntax errors") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-full-syntax";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "good.py") << "def good(): pass\n";
+  std::ofstream(repo / "bad.py") << "def broken(:\n    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+
+  auto r = build_full(opts);
+  REQUIRE(r.status == BuildStatus::BuiltWithWarnings);
+  REQUIRE(r.warnings.size() == 1);
+  CHECK(r.warnings[0].path == "bad.py");
+  CHECK(r.warnings[0].message.find("syntax errors") != std::string::npos);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+  CHECK(g.find_exact("good.good").size() == 1);
+  CHECK(g.find_exact("bad.broken").empty());
+
+  auto r2 = build_full(opts);
+  CHECK(r2.status == BuildStatus::UnchangedWithWarnings);
+  REQUIRE(r2.warnings.size() == 1);
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: syntax errors skip only the changed file") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-syntax";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "def a(): pass\n";
+  std::ofstream(repo / "b.py") << "def b(): pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status != BuildStatus::Failed);
+
+  std::ofstream(repo / "a.py") << "def broken(:\n    pass\n";
+  std::ofstream(repo / "b.py") << "def b2(): pass\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::ReindexedWithWarnings);
+  REQUIRE(r.warnings.size() == 1);
+  CHECK(r.warnings[0].path == "a.py");
+  CHECK(r.warnings[0].message.find("syntax errors") != std::string::npos);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+  CHECK(g.find_exact("a.a").empty());
+  CHECK(g.find_exact("b.b2").size() == 1);
+
+  std::filesystem::remove_all(repo);
+}
+
 TEST_CASE("build_incremental: multiple files don't drift IDs") {
   auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-multi";
   std::filesystem::remove_all(repo);

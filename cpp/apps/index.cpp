@@ -95,6 +95,11 @@ std::string current_git_head(const std::filesystem::path &repo) {
   return {};
 }
 
+void print_warnings(const IndexResult &r) {
+  for (const auto &w : r.warnings)
+    std::println(stderr, "WARN: {}: {}", w.path, w.message);
+}
+
 int cmd_build(const Args &a) {
   IndexOptions opts{a.repo, a.repo / ".qdcg", current_git_head(a.repo)};
   auto r = build_full(opts);
@@ -104,10 +109,14 @@ int cmd_build(const Args &a) {
     return 1;
   }
 
-  if (r.status == qdcg::core::BuildStatus::Built)
+  print_warnings(r);
+
+  if (r.status == qdcg::core::BuildStatus::Built ||
+      r.status == qdcg::core::BuildStatus::BuiltWithWarnings)
     std::println("built: {}", r.snapshot_filename);
 
-  if (r.status == qdcg::core::BuildStatus::Unchanged)
+  if (r.status == qdcg::core::BuildStatus::Unchanged ||
+      r.status == qdcg::core::BuildStatus::UnchangedWithWarnings)
     std::println("up-to-date: {}", r.snapshot_filename);
 
   return 0;
@@ -150,15 +159,20 @@ int cmd_reindex(const Args &a) {
     return 1;
   }
 
-  if (r.status == qdcg::core::BuildStatus::Unchanged) {
+  print_warnings(r);
+
+  if (r.status == qdcg::core::BuildStatus::Unchanged ||
+      r.status == qdcg::core::BuildStatus::UnchangedWithWarnings) {
     std::println("up-to-date: {}", r.snapshot_filename);
     return 0;
   }
 
-  if (r.status == qdcg::core::BuildStatus::Reindexed)
+  if (r.status == qdcg::core::BuildStatus::Reindexed ||
+      r.status == qdcg::core::BuildStatus::ReindexedWithWarnings)
     std::println("reindexed: {}", r.snapshot_filename);
 
-  if (r.status == qdcg::core::BuildStatus::Built)
+  if (r.status == qdcg::core::BuildStatus::Built ||
+      r.status == qdcg::core::BuildStatus::BuiltWithWarnings)
     std::println("built: {}", r.snapshot_filename);
 
   return 0;
