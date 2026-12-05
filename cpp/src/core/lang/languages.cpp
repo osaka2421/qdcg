@@ -11,9 +11,6 @@ Lang lang_from_extension(std::string_view ext) {
   if (ext == ".js" || ext == ".jsx")
     return Lang::JavaScript;
 
-  if (ext == ".c" || ext == ".hpp")
-    return Lang::C;
-
   return Lang::Unspecified;
 }
 

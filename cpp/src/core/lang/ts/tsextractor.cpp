@@ -31,7 +31,6 @@ make_extractor(Lang lang, const std::filesystem::path &repo_root) {
 
     // TODO other language TSExtractors
   case Lang::JavaScript:
-  case Lang::C:
 
   default:
     return nullptr;

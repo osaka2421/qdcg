@@ -12,9 +12,6 @@ inline constexpr std::string_view extensions[] = {
 
   ".js",  // JavaScript
   ".jsx",
-
-  ".c",  // C
-  ".h"
 };
 // clang-format on
 

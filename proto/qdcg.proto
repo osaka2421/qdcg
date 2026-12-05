@@ -27,7 +27,6 @@ enum Lang {
   LANG_UNSPECIFIED = 0;
   LANG_PYTHON = 1;
   LANG_JAVASCRIPT = 2;
-  LANG_C = 3;
 }
 
 message File {

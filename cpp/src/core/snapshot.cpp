@@ -1,5 +1,6 @@
 #include "core/errors.hpp"
 #include "core/graph.hpp"
+
 #include "qdcg.pb.h"
 
 #include <filesystem>
@@ -115,8 +116,6 @@ qdcg::proto::Lang to_proto(Lang k) {
     return qdcg::proto::Lang::LANG_PYTHON;
   case Lang::JavaScript:
     return qdcg::proto::Lang::LANG_JAVASCRIPT;
-  case Lang::C:
-    return qdcg::proto::Lang::LANG_C;
   }
 
   return qdcg::proto::Lang::LANG_UNSPECIFIED;
@@ -130,8 +129,6 @@ Lang from_proto(qdcg::proto::Lang k) {
     return Lang::Python;
   case qdcg::proto::LANG_JAVASCRIPT:
     return Lang::JavaScript;
-  case qdcg::proto::LANG_C:
-    return Lang::C;
 
   case qdcg::proto::Lang_INT_MIN_SENTINEL_DO_NOT_USE_:
   case qdcg::proto::Lang_INT_MAX_SENTINEL_DO_NOT_USE_:

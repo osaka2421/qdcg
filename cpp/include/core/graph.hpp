@@ -42,7 +42,6 @@ enum class Lang : std::uint8_t {
   Unspecified = 0,
   Python = 1,
   JavaScript = 2,
-  C = 3,
 };
 
 struct FileRecord {
