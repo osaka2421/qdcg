@@ -68,14 +68,11 @@ set(PROTO_SRC_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/proto)
 set(QDCG_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.cc)
 set(QDCG_PROTO_HDR  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.h)
 
-set(SCIP_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/scip.pb.cc)
-set(SCIP_PROTO_HDR  ${CMAKE_CURRENT_BINARY_DIR}/generated/scip.pb.h)
-
 protobuf_generate(
     LANGUAGE cpp
     IMPORT_DIRS ${PROTO_SRC_DIR}
     PROTOC_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated
-    PROTOS ${PROTO_SRC_DIR}/qdcg.proto ${PROTO_SRC_DIR}/scip.proto
+    PROTOS ${PROTO_SRC_DIR}/qdcg.proto
     OUT_VAR QDCG_PROTO_GENERATED_SRCS
 )
 

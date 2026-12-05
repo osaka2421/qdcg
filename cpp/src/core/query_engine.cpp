@@ -339,7 +339,7 @@ nlohmann::ordered_json QueryEngine::find_refs(std::string_view symbol,
       if (!src)
         continue;
 
-      // TODO filter for EdgeKind::Reference when SCIP Implemented
+      // TODO filter for EdgeKind::Reference when semantic edges added in graph
       refs_by_file[src->file_id].push_back(SrcRef{
           .line = src->start_line,
           .kind = e.kind,

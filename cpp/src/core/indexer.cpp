@@ -118,7 +118,6 @@ get_source_files(const std::filesystem::path &repo) {
   return files;
 }
 
-// TODO add SCIP
 Graph build_graph_from_repo(const std::filesystem::path &repo) {
   namespace fs = std::filesystem;
 
