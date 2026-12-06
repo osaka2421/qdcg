@@ -4,9 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
-#include <string>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <vector>
 
 using namespace qdcg::core;
@@ -79,43 +79,29 @@ struct SnippetFixture {
            "line 7\n";
     out.close();
 
-    auto fid = g.add_file({
-        .path = path.string(),
-        .sha256 = "abc",
-        .language = Lang::Python
-    });
+    auto fid = g.add_file(
+        {.path = path.string(), .sha256 = "abc", .language = Lang::Python});
 
-    auto target = g.add_node({
-    .kind = NodeKind::Function,
-    .name = "target",
-    .qualified_name = "test.target",
-    .file_id = fid,
-    .start_line = 4,
-    .end_line = 4
-});
+    auto target = g.add_node({.kind = NodeKind::Function,
+                              .name = "target",
+                              .qualified_name = "test.target",
+                              .file_id = fid,
+                              .start_line = 4,
+                              .end_line = 4});
 
-auto caller = g.add_node({
-    .kind = NodeKind::Function,
-    .name = "caller",
-    .qualified_name = "test.caller",
-    .file_id = fid,
-    .start_line = 6,
-    .end_line = 6
-});
+    auto caller = g.add_node({.kind = NodeKind::Function,
+                              .name = "caller",
+                              .qualified_name = "test.caller",
+                              .file_id = fid,
+                              .start_line = 6,
+                              .end_line = 6});
 
-g.add_edge({
-    .src = caller,
-    .dst = target,
-    .kind = EdgeKind::Calls
-});
+    g.add_edge({.src = caller, .dst = target, .kind = EdgeKind::Calls});
 
-g.build_indexes();
-
+    g.build_indexes();
   }
 
-  ~SnippetFixture() {
-    std::filesystem::remove(path);
-  }
+  ~SnippetFixture() { std::filesystem::remove(path); }
 };
 } // namespace
 
@@ -235,11 +221,8 @@ TEST_CASE("find_refs: context -1 returns no snippet") {
   SnippetFixture f;
   QueryEngine q(f.g);
 
-  auto r = q.exec_query(Query{
-      .op = "find_refs",
-      .symbol = "test.target",
-      .context = -1
-  });
+  auto r = q.exec_query(
+      Query{.op = "find_refs", .symbol = "test.target", .context = -1});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
@@ -250,11 +233,8 @@ TEST_CASE("find_refs: context 0 returns matching line only") {
   SnippetFixture f;
   QueryEngine q(f.g);
 
-  auto r = q.exec_query(Query{
-      .op = "find_refs",
-      .symbol = "test.target",
-      .context = 0
-  });
+  auto r = q.exec_query(
+      Query{.op = "find_refs", .symbol = "test.target", .context = 0});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
@@ -265,18 +245,13 @@ TEST_CASE("find_refs: positive context returns surrounding lines") {
   SnippetFixture f;
   QueryEngine q(f.g);
 
-  auto r = q.exec_query(Query{
-      .op = "find_refs",
-      .symbol = "test.target",
-      .context = 1
-  });
+  auto r = q.exec_query(
+      Query{.op = "find_refs", .symbol = "test.target", .context = 1});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
   CHECK(r["results"][0]["references"][0]["snippet"] ==
         "line 5\nline 6\nline 7\n");
-
-
 }
 
 TEST_CASE("find_def: unknown op returns error envelope") {
@@ -429,8 +404,8 @@ TEST_CASE("call_graph: direct caller and callee") {
   CHECK(r["results"]["nodes"].size() == 2);
   CHECK(r["results"]["edges"].size() == 1);
 
-  CHECK(r["results"]["nodes"][0]["name"] == "a");
-  CHECK(r["results"]["nodes"][1]["name"] == "b");
+  CHECK(r["results"]["nodes"][0]["qualified_name"] == "a.a");
+  CHECK(r["results"]["nodes"][1]["qualified_name"] == "a.b");
 
   CHECK(r["results"]["edges"][0]["src"] == 0);
   CHECK(r["results"]["edges"][0]["dst"] == 1);
@@ -511,7 +486,7 @@ TEST_CASE("call_graph: no outgoing calls gives single node") {
   auto r = q.exec_query(Query{.op = "call_graph", .symbol = "test.main"});
 
   CHECK(r["results"]["nodes"].size() == 1);
-  CHECK(r["results"]["nodes"][0]["name"] == "main");
+  CHECK(r["results"]["nodes"][0]["qualified_name"] == "test.main");
   CHECK(r["results"]["edges"].empty());
 }
 
@@ -537,14 +512,14 @@ TEST_CASE("file_context: returns nodes in file, sorted by start_line") {
   auto &nodes = r["results"]["nodes"];
   REQUIRE(nodes.size() == 4); // Parser, parse, main, CONFIG
 
-  CHECK(nodes[0]["name"] == "CONFIG");
+  CHECK(nodes[0]["qualified_name"] == "test.CONFIG");
   CHECK(nodes[0]["start_line"] == 5);
   CHECK(nodes[0]["kind"] == "variable");
-  CHECK(nodes[1]["name"] == "Parser");
+  CHECK(nodes[1]["qualified_name"] == "test.Parser");
   CHECK(nodes[1]["kind"] == "class");
-  CHECK(nodes[2]["name"] == "parse");
+  CHECK(nodes[2]["qualified_name"] == "test.Parser.parse");
   CHECK(nodes[2]["kind"] == "method");
-  CHECK(nodes[3]["name"] == "main");
+  CHECK(nodes[3]["qualified_name"] == "test.main");
   CHECK(nodes[3]["kind"] == "function");
 }
 
@@ -616,9 +591,9 @@ TEST_CASE("file_context: multiple files are separated correctly") {
 
   auto ra = q.exec_query(Query{.op = "file_context", .symbol = "a.py"});
   REQUIRE(ra["results"]["nodes"].size() == 1);
-  CHECK(ra["results"]["nodes"][0]["name"] == "fa");
+  CHECK(ra["results"]["nodes"][0]["qualified_name"] == "a.fa");
 
   auto rb = q.exec_query(Query{.op = "file_context", .symbol = "b.py"});
   REQUIRE(rb["results"]["nodes"].size() == 1);
-  CHECK(rb["results"]["nodes"][0]["name"] == "fb");
+  CHECK(rb["results"]["nodes"][0]["qualified_name"] == "b.fb");
 }

@@ -146,6 +146,7 @@ struct CGNode {
   std::string file;
   uint64_t line;
   std::string name;
+  std::string qualified_name;
   NodeKind kind;
 };
 
@@ -168,8 +169,12 @@ nlohmann::ordered_json to_json(const CallGraphResult &cgres) {
 
   for (const auto &n : cgres.nodes) {
     nlohmann::ordered_json jn = {
-        {"id", n.id},     {"file", n.file},          {"line", n.line},
-        {"name", n.name}, {"kind", to_json(n.kind)},
+        {"id", n.id},
+        {"file", n.file},
+        {"line", n.line},
+        {"name", n.name},
+        {"qualified_name", n.qualified_name},
+        {"kind", to_json(n.kind)},
     }; // CGNode
 
     j["nodes"].push_back(std::move(jn));
@@ -193,6 +198,7 @@ struct FCtxNode {
   uint64_t start_line;
   uint64_t end_line;
   std::string name;
+  std::string qualified_name;
   NodeKind kind;
 };
 
@@ -209,6 +215,7 @@ nlohmann::ordered_json to_json(const FileContextResult &fcres) {
         {"start_line", n.start_line},
         {"end_line", n.end_line},
         {"name", n.name},
+        {"qualified_name", n.qualified_name},
         {"kind", to_json(n.kind)},
     }; // FCtxNode
 
@@ -463,6 +470,7 @@ nlohmann::ordered_json QueryEngine::call_graph(std::string_view symbol,
           .file = f ? f->path : "",
           .line = n->start_line,
           .name = n->name,
+          .qualified_name = n->qualified_name,
           .kind = n->kind,
       });
 
@@ -501,6 +509,7 @@ nlohmann::ordered_json QueryEngine::call_graph(std::string_view symbol,
             .file = f ? f->path : "",
             .line = callee->start_line,
             .name = callee->name,
+            .qualified_name = callee->qualified_name,
             .kind = callee->kind,
         });
         it = json_id.find(e.dst);
@@ -571,6 +580,7 @@ nlohmann::ordered_json QueryEngine::file_context(std::string_view path) const {
         .start_line = n.start_line,
         .end_line = n.end_line,
         .name = n.name,
+        .qualified_name = n.qualified_name,
         .kind = n.kind,
     });
   }
