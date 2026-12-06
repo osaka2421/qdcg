@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <string>
+#include <filesystem>
+#include <fstream>
+#include <vector>
 
 using namespace qdcg::core;
 
@@ -59,7 +62,61 @@ Fixture make_single_file_graph() {
   f.g.build_indexes();
   return f;
 }
+struct SnippetFixture {
+  Graph g;
+  std::filesystem::path path;
 
+  SnippetFixture() {
+    path = std::filesystem::temp_directory_path() / "qdcg-snippet-test.py";
+
+    std::ofstream out(path);
+    out << "line 1\n"
+           "line 2\n"
+           "line 3\n"
+           "line 4\n"
+           "line 5\n"
+           "line 6\n"
+           "line 7\n";
+    out.close();
+
+    auto fid = g.add_file({
+        .path = path.string(),
+        .sha256 = "abc",
+        .language = Lang::Python
+    });
+
+    auto target = g.add_node({
+    .kind = NodeKind::Function,
+    .name = "target",
+    .qualified_name = "test.target",
+    .file_id = fid,
+    .start_line = 4,
+    .end_line = 4
+});
+
+auto caller = g.add_node({
+    .kind = NodeKind::Function,
+    .name = "caller",
+    .qualified_name = "test.caller",
+    .file_id = fid,
+    .start_line = 6,
+    .end_line = 6
+});
+
+g.add_edge({
+    .src = caller,
+    .dst = target,
+    .kind = EdgeKind::Calls
+});
+
+g.build_indexes();
+
+  }
+
+  ~SnippetFixture() {
+    std::filesystem::remove(path);
+  }
+};
 } // namespace
 
 TEST_CASE("find_def: exact match returns one result") {
@@ -172,6 +229,54 @@ TEST_CASE("find_def: skips file nodes") {
 
   CHECK(r["status"] == true);
   CHECK(r["results"].empty());
+}
+
+TEST_CASE("find_refs: context -1 returns no snippet") {
+  SnippetFixture f;
+  QueryEngine q(f.g);
+
+  auto r = q.exec_query(Query{
+      .op = "find_refs",
+      .symbol = "test.target",
+      .context = -1
+  });
+
+  REQUIRE(r["results"].size() == 1);
+  REQUIRE(r["results"][0]["references"].size() == 1);
+  CHECK(r["results"][0]["references"][0]["snippet"].is_null());
+}
+
+TEST_CASE("find_refs: context 0 returns matching line only") {
+  SnippetFixture f;
+  QueryEngine q(f.g);
+
+  auto r = q.exec_query(Query{
+      .op = "find_refs",
+      .symbol = "test.target",
+      .context = 0
+  });
+
+  REQUIRE(r["results"].size() == 1);
+  REQUIRE(r["results"][0]["references"].size() == 1);
+  CHECK(r["results"][0]["references"][0]["snippet"] == "line 6\n");
+}
+
+TEST_CASE("find_refs: positive context returns surrounding lines") {
+  SnippetFixture f;
+  QueryEngine q(f.g);
+
+  auto r = q.exec_query(Query{
+      .op = "find_refs",
+      .symbol = "test.target",
+      .context = 1
+  });
+
+  REQUIRE(r["results"].size() == 1);
+  REQUIRE(r["results"][0]["references"].size() == 1);
+  CHECK(r["results"][0]["references"][0]["snippet"] ==
+        "line 5\nline 6\nline 7\n");
+
+
 }
 
 TEST_CASE("find_def: unknown op returns error envelope") {
