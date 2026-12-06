@@ -141,7 +141,7 @@ PythonTSExtractor::module_name(const std::filesystem::path &abs_path) const {
 }
 
 std::vector<Node>
-PythonTSExtractor::extract(const std::filesystem::path &abs_path) {
+PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
   std::ifstream in(abs_path, std::ios::binary);
   if (!in)
     throw errors::extraction_error("cannot open " + abs_path.string());

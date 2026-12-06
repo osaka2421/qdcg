@@ -27,7 +27,7 @@ TEST_CASE("PythonTSExtractor: hello world") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract(file);
+  auto nodes = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
@@ -57,7 +57,7 @@ TEST_CASE("PythonTSExtractor: class with method vs function") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  auto nodes = ex.extract(file);
+  auto nodes = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
@@ -94,7 +94,7 @@ TEST_CASE("PythonTSExtractor: function-local variables vs global variables") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  auto nodes = ex.extract(file);
+  auto nodes = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
@@ -118,7 +118,7 @@ TEST_CASE("PythonTSExtractor: syntax error throws extraction_error") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  CHECK_THROWS_AS(ex.extract(file), errors::extraction_error);
+  CHECK_THROWS_AS(ex.extract_syn(file), errors::extraction_error);
 
   std::filesystem::remove_all(repo);
 }
@@ -130,7 +130,8 @@ TEST_CASE("PythonTSExtractor: missing file throws extraction_error") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  CHECK_THROWS_AS(ex.extract(repo / "missing.py"), errors::extraction_error);
+  CHECK_THROWS_AS(ex.extract_syn(repo / "missing.py"),
+                  errors::extraction_error);
 
   std::filesystem::remove_all(repo);
 }

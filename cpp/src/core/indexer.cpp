@@ -151,7 +151,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo,
         continue;
 
       try {
-        per_file_nodes[i] = extractor->extract(files[i]);
+        per_file_nodes[i] = extractor->extract_syn(files[i]);
       } catch (const std::exception &e) {
         per_file_errors[i] = e.what();
       }
@@ -459,7 +459,7 @@ IndexResult build_incremental(const IndexOptions &opts) {
         continue;
 
       try {
-        per_file_nodes[i] = extractor->extract(disk_files[i]);
+        per_file_nodes[i] = extractor->extract_syn(disk_files[i]);
       } catch (const std::exception &e) {
         per_file_errors[i] = e.what();
       }
