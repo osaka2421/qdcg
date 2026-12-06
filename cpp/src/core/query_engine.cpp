@@ -6,14 +6,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <variant>
 #include <vector>
-#include <fstream>
-#include <sstream>
 
 namespace qdcg::core {
 
@@ -250,57 +250,48 @@ nlohmann::ordered_json to_json(const QueryResponse &qres) {
 
   return j;
 }
-std::optional<std::string> get_snippet(
-  const std::string& file_path,
-  uint64_t start_line,
-  uint64_t end_line,
-  int64_t context
-){
+std::optional<std::string> get_snippet(const std::string &file_path,
+                                       uint64_t start_line, uint64_t end_line,
+                                       int64_t context) {
   if (context == -1)
     return std::nullopt;
 
   std::ifstream file(file_path);
-  if(!file.is_open())
+  if (!file.is_open())
     return std::nullopt;
 
   std::vector<std::string> lines;
   std::string line;
 
   while (std::getline(file, line))
-  lines.push_back(line);
+    lines.push_back(line);
 
-  if (start_line == 0 || end_line < start_line ||
-  end_line > lines.size())
-  return std::nullopt;
+  if (start_line == 0 || end_line < start_line || end_line > lines.size())
+    return std::nullopt;
 
   uint64_t first = start_line;
   uint64_t last = end_line;
 
-
   if (context > 0) {
-      first = start_line > static_cast<uint64_t>(context)
-            ? start_line - context
-            : 1;
+    first =
+        start_line > static_cast<uint64_t>(context) ? start_line - context : 1;
 
-      last = std::min(
-            static_cast<uint64_t>(lines.size()),
-            end_line + static_cast<uint64_t>(context)
-        );
-    }
+    last = std::min(static_cast<uint64_t>(lines.size()),
+                    end_line + static_cast<uint64_t>(context));
+  }
 
-    std::ostringstream result;
+  std::ostringstream result;
 
-    for (uint64_t i = first; i <= last; ++i)
-        result << lines[i - 1] << '\n';
+  for (uint64_t i = first; i <= last; ++i)
+    result << lines[i - 1] << '\n';
 
-    return result.str();
+  return result.str();
 }
 
 } // namespace
 
 nlohmann::ordered_json QueryEngine::find_def(std::string_view symbol,
-                                             int64_t context)
-                                              const {
+                                             int64_t context) const {
   std::vector<NodeId> candidates;
 
   auto exact = graph.find_exact(symbol);
@@ -330,12 +321,8 @@ nlohmann::ordered_json QueryEngine::find_def(std::string_view symbol,
         .end_line = node->end_line,
         .kind = node->kind,
         .qualified_name = node->qualified_name,
-        .snippet = get_snippet(
-          file->path,
-          node->start_line,
-          node->end_line,
-          context
-        ),
+        .snippet =
+            get_snippet(file->path, node->start_line, node->end_line, context),
     });
   }
 
@@ -359,8 +346,7 @@ nlohmann::ordered_json QueryEngine::find_def(std::string_view symbol,
 }
 
 nlohmann::ordered_json QueryEngine::find_refs(std::string_view symbol,
-                                              int64_t context
- ) const {
+                                              int64_t context) const {
   std::vector<NodeId> targets;
 
   auto exact = graph.find_exact(symbol);
@@ -417,12 +403,7 @@ nlohmann::ordered_json QueryEngine::find_refs(std::string_view symbol,
       out_refs.push_back(Reference{
           .line = r.line,
           .kind = r.kind,
-          .snippet = get_snippet(
-            file->path,
-            r.line,
-            r.line,
-            context
-          ),
+          .snippet = get_snippet(file->path, r.line, r.line, context),
       });
     }
 
