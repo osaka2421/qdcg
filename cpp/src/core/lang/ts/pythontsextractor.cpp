@@ -1,12 +1,14 @@
 #include "core/lang/ts/pythontsextractor.hpp"
 #include "core/errors.hpp"
 #include "core/lang/ts/cursor.hpp"
+#include "core/lang/ts/tsextractor.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+
 #include <tree_sitter/api.h>
 extern "C" const TSLanguage *tree_sitter_python(void);
 
@@ -312,6 +314,115 @@ void append_function_parameters(TSNode fn, std::string_view source,
   }
 }
 
+NodeId nearest_local_definition(
+    TSNode n, const std::unordered_map<std::uint32_t, NodeId> &local_defs) {
+  TSNode parent = ts_node_parent(n);
+
+  while (!ts_node_is_null(parent)) {
+    std::string_view t = ts_node_type(parent);
+
+    if (t == "class_definition" || t == "function_definition") {
+      auto it = local_defs.find(ts_node_start_byte(parent));
+
+      if (it != local_defs.end())
+        return it->second;
+    }
+
+    parent = ts_node_parent(parent);
+  }
+
+  return kInvalidNodeId;
+}
+
+void append_call_ref(
+    TSNode call, std::string_view source,
+    const std::unordered_map<std::uint32_t, NodeId> &local_defs,
+    SynResult &res) {
+  TSNode fn = child_by_field(call, "function");
+
+  if (ts_node_is_null(fn))
+    return;
+
+  std::string_view t = ts_node_type(fn);
+
+  if (t != "identifier" && t != "attribute")
+    return;
+
+  std::string target(node_text(fn, source));
+
+  if (target.empty())
+    return;
+
+  res.unresolved_refs.push_back({
+      .src_local = nearest_local_definition(call, local_defs),
+      .target = std::move(target),
+      .kind = EdgeKind::Calls,
+      .line = node_start_line(call),
+  });
+}
+
+void append_inherit_refs(TSNode class_node, NodeId class_local,
+                         std::string_view source, SynResult &res) {
+  TSNode superclasses = child_by_field(class_node, "superclasses");
+
+  if (ts_node_is_null(superclasses))
+    return;
+
+  const std::uint32_t count = ts_node_child_count(superclasses);
+
+  for (std::uint32_t i = 0; i < count; ++i) {
+    TSNode child = ts_node_child(superclasses, i);
+
+    if (!ts_node_is_named(child))
+      continue;
+
+    if (ts_node_type(child) == std::string_view("keyword_argument"))
+      continue;
+
+    std::string target(node_text(child, source));
+
+    if (target.empty())
+      continue;
+
+    res.unresolved_refs.push_back({
+        .src_local = class_local,
+        .target = std::move(target),
+        .kind = EdgeKind::Inherits,
+        .line = node_start_line(child),
+    });
+  }
+}
+
+void append_local_edges(SynResult &res) {
+  std::unordered_map<std::string, NodeId> definitions;
+
+  for (NodeId i = 0; i < res.nodes.size(); ++i) {
+    const Node &n = res.nodes[i];
+
+    if (n.kind == NodeKind::Class || n.kind == NodeKind::Function ||
+        n.kind == NodeKind::Method)
+      definitions.try_emplace(n.qualified_name, i);
+  }
+
+  for (NodeId i = 0; i < res.nodes.size(); ++i) {
+    const Node &n = res.nodes[i];
+    auto dot = n.qualified_name.rfind('.');
+
+    if (dot == std::string::npos)
+      continue;
+
+    auto parent = definitions.find(n.qualified_name.substr(0, dot));
+
+    if (parent != definitions.end()) {
+      res.local_edges.push_back({
+          .src_local = parent->second,
+          .dst_local = i,
+          .kind = EdgeKind::Contains,
+      });
+    }
+  }
+}
+
 } // namespace
 
 std::string
@@ -335,8 +446,10 @@ PythonTSExtractor::module_name(const std::filesystem::path &abs_path) const {
   return s;
 }
 
-std::vector<Node>
+SynResult
 PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
+  SynResult res;
+
   std::ifstream in(abs_path, std::ios::binary);
   if (!in)
     throw errors::extraction_error("cannot open " + abs_path.string());
@@ -350,22 +463,23 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
     return p;
   }();
 
-  TSTree *tree =
+  res.tstree.reset(
       ts_parser_parse_string(parser, nullptr, source.c_str(),
-                             static_cast<std::uint32_t>(source.size()));
-  if (!tree)
-    throw errors::extraction_error("parse failed for " + abs_path.string());
+                             static_cast<std::uint32_t>(source.size())));
 
-  TSNode root = ts_tree_root_node(tree);
+  if (!res.tstree) {
+    throw errors::extraction_error("parse failed for " + abs_path.string());
+  }
+
+  TSNode root = ts_tree_root_node(res.tstree.get());
 
   if (ts_node_has_error(root)) {
-    ts_tree_delete(tree);
     throw errors::extraction_error("syntax errors in " + abs_path.string());
   }
 
   const std::string module = module_name(abs_path);
   DeclarationsCache declarations;
-  std::vector<Node> nodes;
+  std::unordered_map<std::uint32_t, NodeId> local_defs;
 
   walk_preorder(root, [&](TSNode n) {
     if (!ts_node_is_named(n))
@@ -375,13 +489,20 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
 
     if (t == "class_definition") {
       auto n_name = child_by_field(n, "name");
-      nodes.push_back(make_node(n, n_name, NodeKind::Class, source, module));
+      NodeId local = res.nodes.size();
+      res.nodes.push_back(
+          make_node(n, n_name, NodeKind::Class, source, module));
+      local_defs.emplace(ts_node_start_byte(n), local);
+      append_inherit_refs(n, local, source, res);
     }
 
     else if (t == "function_definition") {
       auto n_name = child_by_field(n, "name");
-      nodes.push_back(make_node(n, n_name, function_kind(n), source, module));
-      append_function_parameters(n, source, module, nodes);
+      NodeId local = res.nodes.size();
+      res.nodes.push_back(
+          make_node(n, n_name, function_kind(n), source, module));
+      local_defs.emplace(ts_node_start_byte(n), local);
+      append_function_parameters(n, source, module, res.nodes);
     }
 
     else if (t == "assignment" || t == "augmented_assignment") {
@@ -390,7 +511,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
         return binding_prefix(n, name, source, module, declarations);
       };
 
-      append_binding_nodes(left, n, NodeKind::Variable, source, nodes,
+      append_binding_nodes(left, n, NodeKind::Variable, source, res.nodes,
                            prefix_for);
     }
 
@@ -400,7 +521,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
         return binding_prefix(n, name, source, module, declarations);
       };
 
-      append_binding_nodes(left, n, NodeKind::Variable, source, nodes,
+      append_binding_nodes(left, n, NodeKind::Variable, source, res.nodes,
                            prefix_for);
     }
 
@@ -410,7 +531,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
         return binding_prefix(n, name, source, module, declarations);
       };
 
-      append_binding_nodes(alias, n, NodeKind::Variable, source, nodes,
+      append_binding_nodes(alias, n, NodeKind::Variable, source, res.nodes,
                            prefix_for);
     }
 
@@ -420,7 +541,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
         return binding_prefix(n, name, source, module, declarations);
       };
 
-      append_binding_nodes(name, n, NodeKind::Variable, source, nodes,
+      append_binding_nodes(name, n, NodeKind::Variable, source, res.nodes,
                            prefix_for);
     }
 
@@ -431,15 +552,20 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
         return binding_prefix(n, name, source, module, declarations);
       };
 
-      append_binding_nodes(name, n, NodeKind::Variable, source, nodes,
+      append_binding_nodes(name, n, NodeKind::Variable, source, res.nodes,
                            prefix_for);
+    }
+
+    else if (t == "call") {
+      append_call_ref(n, source, local_defs, res);
     }
 
     return true;
   });
 
-  ts_tree_delete(tree);
-  return nodes;
+  append_local_edges(res);
+
+  return res;
 }
 
 } // namespace qdcg::core::lang::ts

@@ -132,7 +132,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo,
     line_counts[i] = count_lines(files[i]);
   }
 
-  std::vector<std::vector<Node>> per_file_nodes(files.size());
+  std::vector<lang::ts::SynResult> per_file_syn(files.size());
   std::vector<std::string> per_file_errors(files.size());
 
   const unsigned n_threads = std::max(1u, std::thread::hardware_concurrency());
@@ -151,7 +151,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo,
         continue;
 
       try {
-        per_file_nodes[i] = extractor->extract_syn(files[i]);
+        per_file_syn[i] = extractor->extract_syn(files[i]);
       } catch (const std::exception &e) {
         per_file_errors[i] = e.what();
       }
@@ -207,10 +207,20 @@ Graph build_graph_from_repo(const std::filesystem::path &repo,
       continue;
     }
 
-    for (auto &n : per_file_nodes[i]) {
+    const NodeId base = g.nodes.size();
+
+    for (auto &n : per_file_syn[i].nodes) {
       n.file_id = file_ids[i];
       const NodeId nid = g.add_node(std::move(n));
       g.add_edge({.src = file_ids[i], .dst = nid, .kind = EdgeKind::Contains});
+    }
+
+    for (const auto &e : per_file_syn[i].local_edges) {
+      g.add_edge({
+          .src = base + e.src_local,
+          .dst = base + e.dst_local,
+          .kind = e.kind,
+      });
     }
   }
 
@@ -400,6 +410,22 @@ IndexResult build_incremental(const IndexOptions &opts) {
     }
   }
 
+  std::unordered_map<FileId, std::vector<EdgeId>> old_local_edges_by_file;
+
+  for (EdgeId eid = 0; eid < old_graph.edges.size(); ++eid) {
+    const Edge &e = old_graph.edges[eid];
+
+    if (e.kind != EdgeKind::Contains)
+      continue;
+
+    const Node *src = old_graph.node(e.src);
+
+    if (!src || src->kind == NodeKind::File)
+      continue;
+
+    old_local_edges_by_file[src->file_id].push_back(eid);
+  }
+
   std::unordered_map<std::string, FileId> old_fid_by_path;
 
   for (const auto &f : old_graph.files) {
@@ -437,7 +463,7 @@ IndexResult build_incremental(const IndexOptions &opts) {
     file_ids[i] = fid;
   }
 
-  std::vector<std::vector<Node>> per_file_nodes(disk_files.size());
+  std::vector<lang::ts::SynResult> per_file_syn(disk_files.size());
   std::vector<std::string> per_file_errors(disk_files.size());
   std::vector<IndexWarning> warnings;
 
@@ -459,7 +485,7 @@ IndexResult build_incremental(const IndexOptions &opts) {
         continue;
 
       try {
-        per_file_nodes[i] = extractor->extract_syn(disk_files[i]);
+        per_file_syn[i] = extractor->extract_syn(disk_files[i]);
       } catch (const std::exception &e) {
         per_file_errors[i] = e.what();
       }
@@ -487,13 +513,35 @@ IndexResult build_incremental(const IndexOptions &opts) {
       if (old_fid_it == old_fid_by_path.end())
         continue;
 
+      std::unordered_map<NodeId, NodeId> node_remap;
+      node_remap.reserve(nodes_by_file[old_fid_it->second].size());
+
       for (const Node *old_node : nodes_by_file[old_fid_it->second]) {
         Node copy = *old_node;
         copy.file_id = fid;
 
         NodeId new_nid = new_graph.add_node(std::move(copy));
+        node_remap.emplace(old_node->id, new_nid);
         new_graph.add_edge(
             {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
+      }
+
+      auto old_edges_it = old_local_edges_by_file.find(old_fid_it->second);
+
+      if (old_edges_it != old_local_edges_by_file.end()) {
+        for (EdgeId eid : old_edges_it->second) {
+          const Edge &e = old_graph.edges[eid];
+          auto src = node_remap.find(e.src);
+          auto dst = node_remap.find(e.dst);
+
+          if (src != node_remap.end() && dst != node_remap.end()) {
+            new_graph.add_edge({
+                .src = src->second,
+                .dst = dst->second,
+                .kind = e.kind,
+            });
+          }
+        }
       }
     } else {
       if (!per_file_errors[i].empty()) {
@@ -504,11 +552,21 @@ IndexResult build_incremental(const IndexOptions &opts) {
         continue;
       }
 
-      for (auto &n : per_file_nodes[i]) {
+      const NodeId base = new_graph.nodes.size();
+
+      for (auto &n : per_file_syn[i].nodes) {
         n.file_id = fid;
         NodeId new_nid = new_graph.add_node(std::move(n));
         new_graph.add_edge(
             {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
+      }
+
+      for (const auto &e : per_file_syn[i].local_edges) {
+        new_graph.add_edge({
+            .src = base + e.src_local,
+            .dst = base + e.dst_local,
+            .kind = e.kind,
+        });
       }
     }
   }

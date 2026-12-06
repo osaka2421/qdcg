@@ -4,9 +4,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <string_view>
 
 using namespace qdcg::core;
 
@@ -31,6 +33,28 @@ std::vector<fs::path> snapshot_files(const fs::path &qdcg_dir) {
   return out;
 }
 
+const Node *find_node(const Graph &g, std::string_view qualified_name) {
+  for (const Node &n : g.nodes) {
+    if (n.qualified_name == qualified_name)
+      return &n;
+  }
+
+  return nullptr;
+}
+
+bool has_edge(const Graph &g, std::string_view src_qname,
+              std::string_view dst_qname, EdgeKind kind) {
+  const Node *src = find_node(g, src_qname);
+  const Node *dst = find_node(g, dst_qname);
+
+  if (!src || !dst)
+    return false;
+
+  return std::ranges::any_of(g.edges, [&](const Edge &e) {
+    return e.src == src->id && e.dst == dst->id && e.kind == kind;
+  });
+}
+
 } // namespace
 
 TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
@@ -50,6 +74,24 @@ TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
   CHECK(m.built_at.ends_with("Z"));
 
   CHECK(snapshot_files(qdcg_dir).size() == 1);
+
+  fs::remove_all(repo);
+}
+
+TEST_CASE("indexer: build_full attaches local Contains edges") {
+  auto repo = make_repo("class C:\n"
+                        "    def m(self, x):\n"
+                        "        pass\n");
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+
+  auto r = build_full(opts);
+  REQUIRE(r.status == BuildStatus::Built);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "demo.C", "demo.C.m", EdgeKind::Contains));
+  CHECK(has_edge(g, "demo.C.m", "demo.C.m.self", EdgeKind::Contains));
+  CHECK(has_edge(g, "demo.C.m", "demo.C.m.x", EdgeKind::Contains));
 
   fs::remove_all(repo);
 }
@@ -159,6 +201,39 @@ TEST_CASE("build_incremental: only re-extracts changed files") {
   CHECK(g.find_exact("demo.c").size() == 1);
 
   fs::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: preserves and adds local edges") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-local-edges";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "class A:\n"
+                                  "    def m(self):\n"
+                                  "        pass\n";
+  std::ofstream(repo / "b.py") << "class B:\n"
+                                  "    def n(self):\n"
+                                  "        pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  std::ofstream(repo / "b.py") << "class B:\n"
+                                  "    def n(self):\n"
+                                  "        pass\n"
+                                  "    def o(self):\n"
+                                  "        pass\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "a.A", "a.A.m", EdgeKind::Contains));
+  CHECK(has_edge(g, "b.B", "b.B.o", EdgeKind::Contains));
+  CHECK(has_edge(g, "b.B.o", "b.B.o.self", EdgeKind::Contains));
+
+  std::filesystem::remove_all(repo);
 }
 
 TEST_CASE("build_incremental: unchanged repo is a no-op") {

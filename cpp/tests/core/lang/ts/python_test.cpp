@@ -29,16 +29,16 @@ TEST_CASE("PythonTSExtractor: hello world") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(nodes.size() == 1);
-  CHECK(nodes[0].name == "main");
-  CHECK(nodes[0].kind == NodeKind::Function);
-  CHECK(nodes[0].qualified_name == "test.main");
-  CHECK(nodes[0].start_line == 1);
-  CHECK(nodes[0].end_line == 2);
+  REQUIRE(res.nodes.size() == 1);
+  CHECK(res.nodes[0].name == "main");
+  CHECK(res.nodes[0].kind == NodeKind::Function);
+  CHECK(res.nodes[0].qualified_name == "test.main");
+  CHECK(res.nodes[0].start_line == 1);
+  CHECK(res.nodes[0].end_line == 2);
 }
 
 TEST_CASE("PythonTSExtractor: class with method vs function") {
@@ -59,33 +59,33 @@ TEST_CASE("PythonTSExtractor: class with method vs function") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(nodes.size() == 6);
+  REQUIRE(res.nodes.size() == 6);
 
-  CHECK(nodes[0].kind == NodeKind::Class);
-  CHECK(nodes[0].qualified_name == "test.Greeter");
+  CHECK(res.nodes[0].kind == NodeKind::Class);
+  CHECK(res.nodes[0].qualified_name == "test.Greeter");
 
-  CHECK(nodes[1].kind == NodeKind::Method);
-  CHECK(nodes[1].qualified_name == "test.Greeter.greet");
-  CHECK(nodes[1].start_line == 2);
-  CHECK(nodes[1].end_line == 3);
+  CHECK(res.nodes[1].kind == NodeKind::Method);
+  CHECK(res.nodes[1].qualified_name == "test.Greeter.greet");
+  CHECK(res.nodes[1].start_line == 2);
+  CHECK(res.nodes[1].end_line == 3);
 
-  CHECK(nodes[2].kind == NodeKind::Parameter);
-  CHECK(nodes[2].qualified_name == "test.Greeter.greet.self");
+  CHECK(res.nodes[2].kind == NodeKind::Parameter);
+  CHECK(res.nodes[2].qualified_name == "test.Greeter.greet.self");
 
-  CHECK(nodes[3].kind == NodeKind::Parameter);
-  CHECK(nodes[3].qualified_name == "test.Greeter.greet.name");
+  CHECK(res.nodes[3].kind == NodeKind::Parameter);
+  CHECK(res.nodes[3].qualified_name == "test.Greeter.greet.name");
 
-  CHECK(nodes[4].kind == NodeKind::Function);
-  CHECK(nodes[4].qualified_name == "test.greet");
-  CHECK(nodes[4].start_line == 4);
-  CHECK(nodes[4].end_line == 5);
+  CHECK(res.nodes[4].kind == NodeKind::Function);
+  CHECK(res.nodes[4].qualified_name == "test.greet");
+  CHECK(res.nodes[4].start_line == 4);
+  CHECK(res.nodes[4].end_line == 5);
 
-  CHECK(nodes[5].kind == NodeKind::Parameter);
-  CHECK(nodes[5].qualified_name == "test.greet.name");
+  CHECK(res.nodes[5].kind == NodeKind::Parameter);
+  CHECK(res.nodes[5].qualified_name == "test.greet.name");
 }
 
 TEST_CASE("PythonTSExtractor: function-local variables vs global variables") {
@@ -105,13 +105,13 @@ TEST_CASE("PythonTSExtractor: function-local variables vs global variables") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
-  CHECK(nodes.size() == 2);
-  CHECK(nodes[0].kind == NodeKind::Variable);
-  CHECK(nodes[1].kind == NodeKind::Function);
+  CHECK(res.nodes.size() == 2);
+  CHECK(res.nodes[0].kind == NodeKind::Variable);
+  CHECK(res.nodes[1].kind == NodeKind::Function);
 }
 
 TEST_CASE("PythonTSExtractor: syntax error throws extraction_error") {
@@ -166,53 +166,53 @@ TEST_CASE("PythonTSExtractor: function parameters") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(nodes.size() == 14);
+  REQUIRE(res.nodes.size() == 14);
 
-  CHECK(nodes[0].kind == NodeKind::Function);
-  CHECK(nodes[0].qualified_name == "test.f");
+  CHECK(res.nodes[0].kind == NodeKind::Function);
+  CHECK(res.nodes[0].qualified_name == "test.f");
 
-  CHECK(nodes[1].kind == NodeKind::Parameter);
-  CHECK(nodes[1].qualified_name == "test.f.a");
+  CHECK(res.nodes[1].kind == NodeKind::Parameter);
+  CHECK(res.nodes[1].qualified_name == "test.f.a");
 
-  CHECK(nodes[2].kind == NodeKind::Parameter);
-  CHECK(nodes[2].qualified_name == "test.f.b");
+  CHECK(res.nodes[2].kind == NodeKind::Parameter);
+  CHECK(res.nodes[2].qualified_name == "test.f.b");
 
-  CHECK(nodes[3].kind == NodeKind::Parameter);
-  CHECK(nodes[3].qualified_name == "test.f.args");
+  CHECK(res.nodes[3].kind == NodeKind::Parameter);
+  CHECK(res.nodes[3].qualified_name == "test.f.args");
 
-  CHECK(nodes[4].kind == NodeKind::Parameter);
-  CHECK(nodes[4].qualified_name == "test.f.c");
+  CHECK(res.nodes[4].kind == NodeKind::Parameter);
+  CHECK(res.nodes[4].qualified_name == "test.f.c");
 
-  CHECK(nodes[5].kind == NodeKind::Parameter);
-  CHECK(nodes[5].qualified_name == "test.f.kwargs");
+  CHECK(res.nodes[5].kind == NodeKind::Parameter);
+  CHECK(res.nodes[5].qualified_name == "test.f.kwargs");
 
-  CHECK(nodes[6].kind == NodeKind::Class);
-  CHECK(nodes[6].qualified_name == "test.C");
+  CHECK(res.nodes[6].kind == NodeKind::Class);
+  CHECK(res.nodes[6].qualified_name == "test.C");
 
-  CHECK(nodes[7].kind == NodeKind::Method);
-  CHECK(nodes[7].qualified_name == "test.C.m");
+  CHECK(res.nodes[7].kind == NodeKind::Method);
+  CHECK(res.nodes[7].qualified_name == "test.C.m");
 
-  CHECK(nodes[8].kind == NodeKind::Parameter);
-  CHECK(nodes[8].qualified_name == "test.C.m.self");
+  CHECK(res.nodes[8].kind == NodeKind::Parameter);
+  CHECK(res.nodes[8].qualified_name == "test.C.m.self");
 
-  CHECK(nodes[9].kind == NodeKind::Parameter);
-  CHECK(nodes[9].qualified_name == "test.C.m.x");
+  CHECK(res.nodes[9].kind == NodeKind::Parameter);
+  CHECK(res.nodes[9].qualified_name == "test.C.m.x");
 
-  CHECK(nodes[10].kind == NodeKind::Function);
-  CHECK(nodes[10].qualified_name == "test.g");
+  CHECK(res.nodes[10].kind == NodeKind::Function);
+  CHECK(res.nodes[10].qualified_name == "test.g");
 
-  CHECK(nodes[11].kind == NodeKind::Parameter);
-  CHECK(nodes[11].qualified_name == "test.g.a");
+  CHECK(res.nodes[11].kind == NodeKind::Parameter);
+  CHECK(res.nodes[11].qualified_name == "test.g.a");
 
-  CHECK(nodes[12].kind == NodeKind::Parameter);
-  CHECK(nodes[12].qualified_name == "test.g.args");
+  CHECK(res.nodes[12].kind == NodeKind::Parameter);
+  CHECK(res.nodes[12].qualified_name == "test.g.args");
 
-  CHECK(nodes[13].kind == NodeKind::Parameter);
-  CHECK(nodes[13].qualified_name == "test.g.kwargs");
+  CHECK(res.nodes[13].kind == NodeKind::Parameter);
+  CHECK(res.nodes[13].qualified_name == "test.g.kwargs");
 }
 
 TEST_CASE("PythonTSExtractor: module and class binding forms") {
@@ -268,12 +268,12 @@ TEST_CASE("PythonTSExtractor: module and class binding forms") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
   std::set<std::string> names;
-  for (const auto &n : nodes)
+  for (const auto &n : res.nodes)
     names.insert(n.qualified_name);
 
   CHECK(names.contains("test.C.class_var"));
@@ -317,18 +317,18 @@ TEST_CASE("PythonTSExtractor: global assignments bind to module scope") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
   const auto module_g =
-      std::count_if(nodes.begin(), nodes.end(), [](const Node &n) {
+      std::count_if(res.nodes.begin(), res.nodes.end(), [](const Node &n) {
         return n.qualified_name == "test.g" && n.kind == NodeKind::Variable;
       });
 
   CHECK(module_g == 2);
   CHECK_FALSE(std::ranges::any_of(
-      nodes, [](const Node &n) { return n.qualified_name == "test.f.g"; }));
+      res.nodes, [](const Node &n) { return n.qualified_name == "test.f.g"; }));
 }
 
 TEST_CASE("PythonTSExtractor: __init__.py module naming") {
@@ -343,16 +343,16 @@ TEST_CASE("PythonTSExtractor: __init__.py module naming") {
 
   lang::ts::PythonTSExtractor ex(repo);
 
-  auto package_nodes = ex.extract_syn(repo / "pkg" / "__init__.py");
-  auto root_nodes = ex.extract_syn(repo / "__init__.py");
+  auto package_res = ex.extract_syn(repo / "pkg" / "__init__.py");
+  auto root_res = ex.extract_syn(repo / "__init__.py");
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(package_nodes.size() == 1);
-  CHECK(package_nodes[0].qualified_name == "pkg.C");
+  REQUIRE(package_res.nodes.size() == 1);
+  CHECK(package_res.nodes[0].qualified_name == "pkg.C");
 
-  REQUIRE(root_nodes.size() == 1);
-  CHECK(root_nodes[0].qualified_name == "value");
+  REQUIRE(root_res.nodes.size() == 1);
+  CHECK(root_res.nodes[0].qualified_name == "value");
 }
 
 TEST_CASE("PythonTSExtractor: async decorated and nested definitions") {
@@ -372,24 +372,99 @@ TEST_CASE("PythonTSExtractor: async decorated and nested definitions") {
   }
 
   lang::ts::PythonTSExtractor ex(repo);
-  auto nodes = ex.extract_syn(file);
+  auto res = ex.extract_syn(file);
 
   std::filesystem::remove_all(repo);
 
-  REQUIRE(nodes.size() == 5);
+  REQUIRE(res.nodes.size() == 5);
 
-  CHECK(nodes[0].kind == NodeKind::Function);
-  CHECK(nodes[0].qualified_name == "test.outer");
+  CHECK(res.nodes[0].kind == NodeKind::Function);
+  CHECK(res.nodes[0].qualified_name == "test.outer");
 
-  CHECK(nodes[1].kind == NodeKind::Function);
-  CHECK(nodes[1].qualified_name == "test.outer.inner");
+  CHECK(res.nodes[1].kind == NodeKind::Function);
+  CHECK(res.nodes[1].qualified_name == "test.outer.inner");
 
-  CHECK(nodes[2].kind == NodeKind::Class);
-  CHECK(nodes[2].qualified_name == "test.outer.Inner");
+  CHECK(res.nodes[2].kind == NodeKind::Class);
+  CHECK(res.nodes[2].qualified_name == "test.outer.Inner");
 
-  CHECK(nodes[3].kind == NodeKind::Method);
-  CHECK(nodes[3].qualified_name == "test.outer.Inner.method");
+  CHECK(res.nodes[3].kind == NodeKind::Method);
+  CHECK(res.nodes[3].qualified_name == "test.outer.Inner.method");
 
-  CHECK(nodes[4].kind == NodeKind::Parameter);
-  CHECK(nodes[4].qualified_name == "test.outer.Inner.method.self");
+  CHECK(res.nodes[4].kind == NodeKind::Parameter);
+  CHECK(res.nodes[4].qualified_name == "test.outer.Inner.method.self");
+}
+
+TEST_CASE("PythonTSExtractor: local edges and unresolved refs") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-syn-facts";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  auto file = repo / "test.py";
+
+  {
+    std::ofstream f(file);
+    f << "class Base:\n"
+         "    pass\n"
+         "class C(Base):\n"
+         "    class_var = 1\n"
+         "    def m(self, x):\n"
+         "        self.helper()\n"
+         "        free(x)\n"
+         "    def helper(self):\n"
+         "        pass\n"
+         "def free(x):\n"
+         "    pass\n"
+         "free(1)\n";
+  }
+
+  lang::ts::PythonTSExtractor ex(repo);
+  auto res = ex.extract_syn(file);
+
+  std::filesystem::remove_all(repo);
+
+  auto index_of = [&](std::string_view qualified_name) -> NodeId {
+    for (NodeId i = 0; i < res.nodes.size(); ++i) {
+      if (res.nodes[i].qualified_name == qualified_name)
+        return i;
+    }
+
+    return kInvalidNodeId;
+  };
+
+  auto has_local_edge = [&](std::string_view parent, std::string_view child) {
+    return std::ranges::any_of(
+        res.local_edges, [&](const lang::ts::LocalEdge &e) {
+          return e.src_local == index_of(parent) &&
+                 e.dst_local == index_of(child) && e.kind == EdgeKind::Contains;
+        });
+  };
+
+  CHECK(res.local_edges.size() == 7);
+
+  CHECK(has_local_edge("test.C", "test.C.class_var"));
+  CHECK(has_local_edge("test.C", "test.C.m"));
+  CHECK(has_local_edge("test.C.m", "test.C.m.self"));
+  CHECK(has_local_edge("test.C.m", "test.C.m.x"));
+  CHECK(has_local_edge("test.C", "test.C.helper"));
+  CHECK(has_local_edge("test.C.helper", "test.C.helper.self"));
+  CHECK(has_local_edge("test.free", "test.free.x"));
+
+  CHECK_FALSE(has_local_edge("test", "test.free"));
+  CHECK_FALSE(has_local_edge("test.C.m", "test.C.class_var"));
+
+  auto has_raw_ref = [&](NodeId src, std::string_view target, EdgeKind kind,
+                         std::uint64_t line) {
+    return std::ranges::any_of(
+        res.unresolved_refs, [&](const lang::ts::RawRef &r) {
+          return r.src_local == src && r.target == target && r.kind == kind &&
+                 r.line == line;
+        });
+  };
+
+  CHECK(res.unresolved_refs.size() == 4);
+
+  CHECK(has_raw_ref(index_of("test.C"), "Base", EdgeKind::Inherits, 3));
+  CHECK(has_raw_ref(index_of("test.C.m"), "self.helper", EdgeKind::Calls, 6));
+  CHECK(has_raw_ref(index_of("test.C.m"), "free", EdgeKind::Calls, 7));
+  CHECK(has_raw_ref(kInvalidNodeId, "free", EdgeKind::Calls, 12));
 }
