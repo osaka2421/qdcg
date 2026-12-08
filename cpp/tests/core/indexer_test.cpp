@@ -55,6 +55,18 @@ bool has_edge(const Graph &g, std::string_view src_qname,
   });
 }
 
+bool has_outgoing_kind(const Graph &g, std::string_view src_qname,
+                       EdgeKind kind) {
+  const Node *src = find_node(g, src_qname);
+
+  if (!src)
+    return false;
+
+  return std::ranges::any_of(g.edges, [&](const Edge &e) {
+    return e.src == src->id && e.kind == kind;
+  });
+}
+
 } // namespace
 
 TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
@@ -92,6 +104,27 @@ TEST_CASE("indexer: build_full attaches local Contains edges") {
   CHECK(has_edge(g, "demo.C", "demo.C.m", EdgeKind::Contains));
   CHECK(has_edge(g, "demo.C.m", "demo.C.m.self", EdgeKind::Contains));
   CHECK(has_edge(g, "demo.C.m", "demo.C.m.x", EdgeKind::Contains));
+
+  fs::remove_all(repo);
+}
+
+TEST_CASE("indexer: build_full attaches semantic edges") {
+  auto repo = make_repo("class Base:\n"
+                        "    pass\n"
+                        "class C(Base):\n"
+                        "    def run(self):\n"
+                        "        self.helper()\n"
+                        "    def helper(self):\n"
+                        "        pass\n");
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+
+  auto r = build_full(opts);
+  REQUIRE(r.status == BuildStatus::Built);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "demo.C", "demo.Base", EdgeKind::Inherits));
+  CHECK(has_edge(g, "demo.C.run", "demo.C.helper", EdgeKind::Calls));
 
   fs::remove_all(repo);
 }
@@ -337,6 +370,232 @@ TEST_CASE("build_incremental: multiple files don't drift IDs") {
     CHECK(g.nodes[i].id == i);
     CHECK(g.nodes[i].kind == NodeKind::File);
   }
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE(
+    "build_incremental: re-resolves unchanged caller after target changes") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-sema-affected";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "from b import foo\n"
+                                  "def call():\n"
+                                  "    foo()\n";
+  std::ofstream(repo / "b.py") << "def foo():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  auto first = snapshot_load(snapshot_path(
+      opts.qdcg_dir,
+      Manifest(opts.qdcg_dir / "manifest.json").snapshots.front()));
+  REQUIRE(has_edge(first, "a.call", "b.foo", EdgeKind::Calls));
+  CHECK(has_edge(first, "a.py", "b.py", EdgeKind::Imports));
+
+  // Same symbol set in b.py, so this exercises the affected-file path rather
+  // than the global fallback.
+  std::ofstream(repo / "b.py") << "def foo():\n"
+                                  "    return 1\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "a.call", "b.foo", EdgeKind::Calls));
+  CHECK(has_edge(g, "a.py", "b.py", EdgeKind::Imports));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: global fallback removes stale renamed calls") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-sema-rename";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "from b import foo\n"
+                                  "def call():\n"
+                                  "    foo()\n";
+  std::ofstream(repo / "b.py") << "def foo():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  std::ofstream(repo / "b.py") << "def bar():\n"
+                                  "    pass\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(g.find_exact("b.foo").empty());
+  CHECK(g.find_exact("b.bar").size() == 1);
+  CHECK_FALSE(has_outgoing_kind(g, "a.call", EdgeKind::Calls));
+  CHECK(has_edge(g, "a.py", "b.py", EdgeKind::Imports));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: changed file re-resolves its imports") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-sema-alias";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "from b import foo as target\n"
+                                  "def call():\n"
+                                  "    target()\n";
+  std::ofstream(repo / "b.py") << "def foo():\n"
+                                  "    pass\n"
+                                  "def bar():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  auto first = snapshot_load(snapshot_path(
+      opts.qdcg_dir,
+      Manifest(opts.qdcg_dir / "manifest.json").snapshots.front()));
+  REQUIRE(has_edge(first, "a.call", "b.foo", EdgeKind::Calls));
+
+  std::ofstream(repo / "a.py") << "from b import bar as target\n"
+                                  "def call():\n"
+                                  "    target()\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "a.call", "b.bar", EdgeKind::Calls));
+  CHECK_FALSE(has_edge(g, "a.call", "b.foo", EdgeKind::Calls));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: preserves unaffected semantic edges") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-sema-copy";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "def target():\n"
+                                  "    pass\n";
+  std::ofstream(repo / "b.py") << "def unrelated():\n"
+                                  "    pass\n";
+  std::ofstream(repo / "c.py") << "from a import target\n"
+                                  "def call():\n"
+                                  "    target()\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  std::ofstream(repo / "b.py") << "def unrelated():\n"
+                                  "    return 1\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+
+  CHECK(has_edge(g, "c.call", "a.target", EdgeKind::Calls));
+  CHECK(has_edge(g, "c.py", "a.py", EdgeKind::Imports));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE(
+    "build_incremental: added and removed files trigger global semantics") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-sema-files";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "def a():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  std::ofstream(repo / "b.py") << "def b():\n"
+                                  "    pass\n";
+  auto added = build_incremental(opts);
+  REQUIRE(added.status == BuildStatus::Reindexed);
+
+  auto with_b =
+      snapshot_load(snapshot_path(opts.qdcg_dir, added.snapshot_filename));
+  CHECK(with_b.find_exact("b.b").size() == 1);
+
+  std::filesystem::remove(repo / "b.py");
+  auto removed = build_incremental(opts);
+  REQUIRE(removed.status == BuildStatus::Reindexed);
+
+  auto without_b =
+      snapshot_load(snapshot_path(opts.qdcg_dir, removed.snapshot_filename));
+  CHECK(without_b.find_exact("b.b").empty());
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: new symbol resolves previously unresolved call") {
+  auto repo =
+      std::filesystem::temp_directory_path() / "qdcg-inc-sema-new-symbol";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "def call():\n"
+                                  "    unknown()\n";
+  std::ofstream(repo / "b.py") << "def existing():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  auto first = snapshot_load(snapshot_path(
+      opts.qdcg_dir,
+      Manifest(opts.qdcg_dir / "manifest.json").snapshots.front()));
+  CHECK_FALSE(has_outgoing_kind(first, "a.call", EdgeKind::Calls));
+
+  std::ofstream(repo / "b.py") << "def existing():\n"
+                                  "    pass\n"
+                                  "def unknown():\n"
+                                  "    pass\n";
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+  CHECK(has_edge(g, "a.call", "b.unknown", EdgeKind::Calls));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: removing a target file clears stale edges") {
+  auto repo =
+      std::filesystem::temp_directory_path() / "qdcg-inc-sema-remove-target";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "from b import foo\n"
+                                  "def call():\n"
+                                  "    foo()\n";
+  std::ofstream(repo / "b.py") << "def foo():\n"
+                                  "    pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).status == BuildStatus::Built);
+
+  std::filesystem::remove(repo / "b.py");
+
+  auto r = build_incremental(opts);
+  REQUIRE(r.status == BuildStatus::Reindexed);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+  CHECK(g.find_exact("b.foo").empty());
+  CHECK_FALSE(has_outgoing_kind(g, "a.call", EdgeKind::Calls));
+  CHECK_FALSE(has_edge(g, "a.py", "b.py", EdgeKind::Imports));
 
   std::filesystem::remove_all(repo);
 }
