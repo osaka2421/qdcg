@@ -276,14 +276,14 @@ struct FileScan {
 FileScan scan_file(const std::filesystem::path &path) {
   std::ifstream in(path, std::ios::binary);
   if (!in)
-    return {"", 0};
+    return FileScan{"", 0};
 
   std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),
                                                               EVP_MD_CTX_free);
   if (!ctx)
-    return {"", 0};
+    return FileScan{"", 0};
   if (EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
-    return {"", 0};
+    return FileScan{"", 0};
 
   FileScan result;
   char buf[8192];
@@ -292,7 +292,7 @@ FileScan scan_file(const std::filesystem::path &path) {
     std::size_t n = static_cast<std::size_t>(in.gcount());
 
     if (EVP_DigestUpdate(ctx.get(), buf, n) != 1)
-      return {"", 0};
+      return FileScan{"", 0};
 
     for (std::size_t i = 0; i < n; ++i) {
       if (buf[i] == '\n')
@@ -303,7 +303,7 @@ FileScan scan_file(const std::filesystem::path &path) {
   unsigned char hash[EVP_MAX_MD_SIZE];
   unsigned int hash_len = 0;
   if (EVP_DigestFinal_ex(ctx.get(), hash, &hash_len) != 1)
-    return {"", 0};
+    return FileScan{"", 0};
 
   static constexpr char hex[] = "0123456789abcdef";
   result.sha256.reserve(hash_len * 2);
@@ -356,7 +356,7 @@ IndexResult commit_graph(const IndexOptions &opts, const Graph &graph,
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
 
-    return {
+    return IndexResult{
         .status = warnings.empty() ? unchanged_status
                                    : status_with_warnings(unchanged_status),
         .snapshot_filename = filename.string(),
@@ -392,7 +392,7 @@ IndexResult commit_graph(const IndexOptions &opts, const Graph &graph,
 
   manifest.save(manifest_path);
 
-  return {
+  return IndexResult{
       .status = warnings.empty() ? success_status
                                  : status_with_warnings(success_status),
       .snapshot_filename = filename.string(),
@@ -650,11 +650,12 @@ IndexUpdate build_full(const IndexOptions &opts) {
   std::error_code ec;
   std::filesystem::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {
-        .result = {.status = BuildStatus::Failed,
-                   .error = "cannot create " + opts.qdcg_dir.string() + ": " +
-                            ec.message(),
-                   .warnings = {}},
+    return IndexUpdate{
+        .result =
+            IndexResult{.status = BuildStatus::Failed,
+                        .error = "cannot create " + opts.qdcg_dir.string() +
+                                 ": " + ec.message(),
+                        .warnings = {}},
         .graph = {},
     };
 
@@ -662,9 +663,9 @@ IndexUpdate build_full(const IndexOptions &opts) {
   Graph graph = build_graph_from_repo(opts.repo, warnings);
   graph.build_indexes();
 
-  return {
+  return IndexUpdate{
       .result =
-          {
+          IndexResult{
               .status = warnings.empty() ? BuildStatus::Built
                                          : BuildStatus::BuiltWithWarnings,
               .warnings = std::move(warnings),
@@ -679,10 +680,11 @@ IndexUpdate build_incremental(const IndexOptions &opts) {
   std::error_code ec;
   fs::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {
-        .result = {.status = BuildStatus::Failed,
-                   .error = "cannot create " + opts.qdcg_dir.string(),
-                   .warnings = {}},
+    return IndexUpdate{
+        .result =
+            IndexResult{.status = BuildStatus::Failed,
+                        .error = "cannot create " + opts.qdcg_dir.string(),
+                        .warnings = {}},
         .graph = {},
     };
 
@@ -706,10 +708,10 @@ IndexUpdate build_incremental(const IndexOptions &opts) {
   auto changes = diff_files(old_graph.files, scan.records);
 
   if (changes.empty()) {
-    return {
-        .result = {.status = BuildStatus::Unchanged,
-                   .snapshot_filename = manifest.snapshots.front(),
-                   .warnings = {}},
+    return IndexUpdate{
+        .result = IndexResult{.status = BuildStatus::Unchanged,
+                              .snapshot_filename = manifest.snapshots.front(),
+                              .warnings = {}},
         .graph = std::move(old_graph),
     };
   }
@@ -952,9 +954,9 @@ IndexUpdate build_incremental(const IndexOptions &opts) {
 
   new_graph.build_indexes();
 
-  return {
+  return IndexUpdate{
       .result =
-          {
+          IndexResult{
               .status = warnings.empty() ? BuildStatus::Reindexed
                                          : BuildStatus::ReindexedWithWarnings,
               .warnings = std::move(warnings),
