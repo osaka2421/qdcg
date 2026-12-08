@@ -67,14 +67,44 @@ bool has_outgoing_kind(const Graph &g, std::string_view src_qname,
   });
 }
 
+IndexResult run_full(const IndexOptions &opts) {
+  auto update = build_full(opts);
+  return commit_snapshot(opts, update.graph, update.result);
+}
+
+IndexResult run_incremental(const IndexOptions &opts) {
+  auto update = build_incremental(opts);
+  return commit_snapshot(opts, update.graph, update.result);
+}
+
 } // namespace
+
+TEST_CASE("indexer: build_full does not commit the snapshot") {
+  auto repo = make_repo("def foo():\n    pass\n");
+  auto qdcg_dir = repo / ".qdcg";
+
+  IndexOptions opts{repo, qdcg_dir, ""};
+  auto update = build_full(opts);
+
+  CHECK(update.result.status == BuildStatus::Built);
+  CHECK(update.graph.node_count() > 0);
+  CHECK_FALSE(fs::exists(qdcg_dir / "manifest.json"));
+  CHECK(snapshot_files(qdcg_dir).empty());
+
+  auto r = commit_snapshot(opts, update.graph, update.result);
+  CHECK(r.status == BuildStatus::Built);
+  CHECK(fs::exists(qdcg_dir / "manifest.json"));
+  CHECK(snapshot_files(qdcg_dir).size() == 1);
+
+  fs::remove_all(repo);
+}
 
 TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
   auto repo = make_repo("def foo():\n    pass\n");
   auto qdcg_dir = repo / ".qdcg";
 
   IndexOptions opts{repo, qdcg_dir, ""};
-  auto r = build_full(opts);
+  auto r = run_full(opts);
 
   CHECK(r.status == BuildStatus::Built);
   CHECK_FALSE(r.snapshot_filename.empty());
@@ -96,7 +126,7 @@ TEST_CASE("indexer: build_full attaches local Contains edges") {
                         "        pass\n");
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
-  auto r = build_full(opts);
+  auto r = run_full(opts);
   REQUIRE(r.status == BuildStatus::Built);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -118,7 +148,7 @@ TEST_CASE("indexer: build_full attaches semantic edges") {
                         "        pass\n");
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
-  auto r = build_full(opts);
+  auto r = run_full(opts);
   REQUIRE(r.status == BuildStatus::Built);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -134,10 +164,10 @@ TEST_CASE("indexer: build_full is idempotent") {
   auto qdcg_dir = repo / ".qdcg";
 
   IndexOptions opts{repo, qdcg_dir, ""};
-  auto r1 = build_full(opts);
+  auto r1 = run_full(opts);
   REQUIRE(r1.status == BuildStatus::Built);
 
-  auto r2 = build_full(opts);
+  auto r2 = run_full(opts);
   CHECK(r2.status == BuildStatus::Unchanged);
   CHECK(r2.snapshot_filename == r1.snapshot_filename);
 
@@ -157,7 +187,7 @@ TEST_CASE("indexer: build_full prunes to 3 snapshots") {
   std::vector<std::string> filenames;
   for (int i = 0; i < 5; ++i) {
     std::ofstream(repo / "demo.py") << "v" << i << "\n";
-    auto r = build_full(opts);
+    auto r = run_full(opts);
     REQUIRE(r.status == BuildStatus::Built);
     filenames.push_back(r.snapshot_filename);
   }
@@ -195,11 +225,11 @@ TEST_CASE("indexer: rebuilding an old snapshot promotes it to current") {
   std::vector<std::string> filenames;
   for (int i = 0; i < 3; ++i) {
     std::ofstream(repo / "demo.py") << "v" << i << "\n";
-    filenames.push_back(build_full(opts).snapshot_filename);
+    filenames.push_back(run_full(opts).snapshot_filename);
   }
 
   std::ofstream(repo / "demo.py") << "v0\n";
-  auto r = build_full(opts);
+  auto r = run_full(opts);
 
   CHECK(r.status == BuildStatus::Built);
   CHECK(r.snapshot_filename == filenames[0]);
@@ -217,13 +247,13 @@ TEST_CASE("build_incremental: only re-extracts changed files") {
   auto repo = make_repo("def a(): pass\ndef b(): pass\n");
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
-  auto r1 = build_full(opts);
+  auto r1 = run_full(opts);
   REQUIRE(r1.status != BuildStatus::Failed);
 
   std::ofstream(repo / "demo.py")
       << "def a(): pass\ndef b(): pass\ndef c(): pass\n";
 
-  auto r2 = build_incremental(opts);
+  auto r2 = run_incremental(opts);
 
   CHECK(r2.status == BuildStatus::Reindexed);
   CHECK(r2.snapshot_filename != r1.snapshot_filename);
@@ -249,7 +279,7 @@ TEST_CASE("build_incremental: preserves and adds local edges") {
                                   "        pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   std::ofstream(repo / "b.py") << "class B:\n"
                                   "    def n(self):\n"
@@ -257,7 +287,7 @@ TEST_CASE("build_incremental: preserves and adds local edges") {
                                   "    def o(self):\n"
                                   "        pass\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -272,9 +302,9 @@ TEST_CASE("build_incremental: preserves and adds local edges") {
 TEST_CASE("build_incremental: unchanged repo is a no-op") {
   auto repo = make_repo("def foo(): pass\n");
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  auto r1 = build_full(opts);
+  auto r1 = run_full(opts);
 
-  auto r2 = build_incremental(opts);
+  auto r2 = run_incremental(opts);
 
   CHECK(r2.status == BuildStatus::Unchanged);
   CHECK(r2.snapshot_filename == r1.snapshot_filename);
@@ -286,7 +316,7 @@ TEST_CASE("build_incremental: falls back to full on missing manifest") {
   auto repo = make_repo("def foo(): pass\n");
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
 
   CHECK(r.status == BuildStatus::Built);
   CHECK(fs::exists(repo / ".qdcg" / "manifest.json"));
@@ -304,7 +334,7 @@ TEST_CASE("indexer: build_full returns warnings for syntax errors") {
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
-  auto r = build_full(opts);
+  auto r = run_full(opts);
   REQUIRE(r.status == BuildStatus::BuiltWithWarnings);
   REQUIRE(r.warnings.size() == 1);
   CHECK(r.warnings[0].path == "bad.py");
@@ -314,7 +344,7 @@ TEST_CASE("indexer: build_full returns warnings for syntax errors") {
   CHECK(g.find_exact("good.good").size() == 1);
   CHECK(g.find_exact("bad.broken").empty());
 
-  auto r2 = build_full(opts);
+  auto r2 = run_full(opts);
   CHECK(r2.status == BuildStatus::UnchangedWithWarnings);
   REQUIRE(r2.warnings.size() == 1);
 
@@ -330,12 +360,12 @@ TEST_CASE("build_incremental: syntax errors skip only the changed file") {
   std::ofstream(repo / "b.py") << "def b(): pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status != BuildStatus::Failed);
+  REQUIRE(run_full(opts).status != BuildStatus::Failed);
 
   std::ofstream(repo / "a.py") << "def broken(:\n    pass\n";
   std::ofstream(repo / "b.py") << "def b2(): pass\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::ReindexedWithWarnings);
   REQUIRE(r.warnings.size() == 1);
   CHECK(r.warnings[0].path == "a.py");
@@ -357,11 +387,11 @@ TEST_CASE("build_incremental: multiple files don't drift IDs") {
   std::ofstream(repo / "b.py") << "def b(): pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status != BuildStatus::Failed);
+  REQUIRE(run_full(opts).status != BuildStatus::Failed);
 
   std::ofstream(repo / "a.py") << "def a(): pass\ndef c(): pass\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   CHECK(r.status != BuildStatus::Failed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -387,7 +417,7 @@ TEST_CASE(
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   auto first = snapshot_load(snapshot_path(
       opts.qdcg_dir,
@@ -400,7 +430,7 @@ TEST_CASE(
   std::ofstream(repo / "b.py") << "def foo():\n"
                                   "    return 1\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -423,12 +453,12 @@ TEST_CASE("build_incremental: global fallback removes stale renamed calls") {
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   std::ofstream(repo / "b.py") << "def bar():\n"
                                   "    pass\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -455,7 +485,7 @@ TEST_CASE("build_incremental: changed file re-resolves its imports") {
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   auto first = snapshot_load(snapshot_path(
       opts.qdcg_dir,
@@ -466,7 +496,7 @@ TEST_CASE("build_incremental: changed file re-resolves its imports") {
                                   "def call():\n"
                                   "    target()\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -491,12 +521,12 @@ TEST_CASE("build_incremental: preserves unaffected semantic edges") {
                                   "    target()\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   std::ofstream(repo / "b.py") << "def unrelated():\n"
                                   "    return 1\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -517,11 +547,11 @@ TEST_CASE(
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   std::ofstream(repo / "b.py") << "def b():\n"
                                   "    pass\n";
-  auto added = build_incremental(opts);
+  auto added = run_incremental(opts);
   REQUIRE(added.status == BuildStatus::Reindexed);
 
   auto with_b =
@@ -529,7 +559,7 @@ TEST_CASE(
   CHECK(with_b.find_exact("b.b").size() == 1);
 
   std::filesystem::remove(repo / "b.py");
-  auto removed = build_incremental(opts);
+  auto removed = run_incremental(opts);
   REQUIRE(removed.status == BuildStatus::Reindexed);
 
   auto without_b =
@@ -551,7 +581,7 @@ TEST_CASE("build_incremental: new symbol resolves previously unresolved call") {
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   auto first = snapshot_load(snapshot_path(
       opts.qdcg_dir,
@@ -563,7 +593,7 @@ TEST_CASE("build_incremental: new symbol resolves previously unresolved call") {
                                   "def unknown():\n"
                                   "    pass\n";
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
@@ -585,11 +615,11 @@ TEST_CASE("build_incremental: removing a target file clears stale edges") {
                                   "    pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).status == BuildStatus::Built);
+  REQUIRE(run_full(opts).status == BuildStatus::Built);
 
   std::filesystem::remove(repo / "b.py");
 
-  auto r = build_incremental(opts);
+  auto r = run_incremental(opts);
   REQUIRE(r.status == BuildStatus::Reindexed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));

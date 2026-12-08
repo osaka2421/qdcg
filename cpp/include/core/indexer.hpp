@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/graph.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -35,8 +37,16 @@ struct IndexResult {
   std::vector<IndexWarning> warnings;
 };
 
-IndexResult build_full(const IndexOptions &opts);
+struct IndexUpdate {
+  IndexResult result;
+  Graph graph;
+};
 
-IndexResult build_incremental(const IndexOptions &opts);
+IndexUpdate build_full(const IndexOptions &opts);
+
+IndexUpdate build_incremental(const IndexOptions &opts);
+
+IndexResult commit_snapshot(const IndexOptions &opts, const Graph &graph,
+                            const IndexResult &build_result);
 
 } // namespace qdcg::core

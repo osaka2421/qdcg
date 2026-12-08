@@ -329,10 +329,23 @@ BuildStatus status_with_warnings(BuildStatus status) {
   }
 }
 
-IndexResult commit_snapshot(const IndexOptions &opts, Graph &graph,
-                            Manifest manifest, BuildStatus success_status,
-                            BuildStatus unchanged_status,
-                            std::vector<IndexWarning> warnings) {
+BuildStatus base_status(BuildStatus status) {
+  switch (status) {
+  case BuildStatus::BuiltWithWarnings:
+    return BuildStatus::Built;
+  case BuildStatus::ReindexedWithWarnings:
+    return BuildStatus::Reindexed;
+  case BuildStatus::UnchangedWithWarnings:
+    return BuildStatus::Unchanged;
+  default:
+    return status;
+  }
+}
+
+IndexResult commit_graph(const IndexOptions &opts, const Graph &graph,
+                         Manifest manifest, BuildStatus success_status,
+                         BuildStatus unchanged_status,
+                         std::vector<IndexWarning> warnings) {
   const std::string merkle = merkle_root(graph.files);
   const auto filename = snapshot_filename_from_merkle(merkle);
   const auto snap_path = snapshot_path(opts.qdcg_dir, filename.string());
@@ -617,34 +630,61 @@ SymbolSet symbols_of(const std::vector<const Node *> &nodes) {
 
 } // namespace
 
-IndexResult build_full(const IndexOptions &opts) {
+IndexResult commit_snapshot(const IndexOptions &opts, const Graph &graph,
+                            const IndexResult &build_result) {
+  if (build_result.status == BuildStatus::Failed)
+    return build_result;
+
+  Manifest manifest{opts.qdcg_dir / "manifest.json"};
+
+  BuildStatus success_status = base_status(build_result.status);
+
+  if (success_status == BuildStatus::Unchanged)
+    success_status = BuildStatus::Reindexed;
+
+  return commit_graph(opts, graph, std::move(manifest), success_status,
+                      BuildStatus::Unchanged, build_result.warnings);
+}
+
+IndexUpdate build_full(const IndexOptions &opts) {
   std::error_code ec;
   std::filesystem::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {.status = BuildStatus::Failed,
-            .error =
-                "cannot create " + opts.qdcg_dir.string() + ": " + ec.message(),
-            .warnings = {}};
+    return {
+        .result = {.status = BuildStatus::Failed,
+                   .error = "cannot create " + opts.qdcg_dir.string() + ": " +
+                            ec.message(),
+                   .warnings = {}},
+        .graph = {},
+    };
 
   std::vector<IndexWarning> warnings;
   Graph graph = build_graph_from_repo(opts.repo, warnings);
   graph.build_indexes();
 
-  Manifest manifest{opts.qdcg_dir / "manifest.json"};
-
-  return commit_snapshot(opts, graph, std::move(manifest), BuildStatus::Built,
-                         BuildStatus::Unchanged, std::move(warnings));
+  return {
+      .result =
+          {
+              .status = warnings.empty() ? BuildStatus::Built
+                                         : BuildStatus::BuiltWithWarnings,
+              .warnings = std::move(warnings),
+          },
+      .graph = std::move(graph),
+  };
 }
 
-IndexResult build_incremental(const IndexOptions &opts) {
+IndexUpdate build_incremental(const IndexOptions &opts) {
   namespace fs = std::filesystem;
 
   std::error_code ec;
   fs::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {.status = BuildStatus::Failed,
-            .error = "cannot create " + opts.qdcg_dir.string(),
-            .warnings = {}};
+    return {
+        .result = {.status = BuildStatus::Failed,
+                   .error = "cannot create " + opts.qdcg_dir.string(),
+                   .warnings = {}},
+        .graph = {},
+    };
 
   const auto manifest_path = opts.qdcg_dir / "manifest.json";
   Manifest manifest;
@@ -666,12 +706,12 @@ IndexResult build_incremental(const IndexOptions &opts) {
   auto changes = diff_files(old_graph.files, scan.records);
 
   if (changes.empty()) {
-    manifest.git_head = opts.git_head;
-    manifest.save(manifest_path);
-
-    return {.status = BuildStatus::Unchanged,
-            .snapshot_filename = manifest.snapshots.front(),
-            .warnings = {}};
+    return {
+        .result = {.status = BuildStatus::Unchanged,
+                   .snapshot_filename = manifest.snapshots.front(),
+                   .warnings = {}},
+        .graph = std::move(old_graph),
+    };
   }
 
   std::unordered_set<std::string> changed_paths;
@@ -912,8 +952,15 @@ IndexResult build_incremental(const IndexOptions &opts) {
 
   new_graph.build_indexes();
 
-  return commit_snapshot(opts, new_graph, std::move(manifest),
-                         BuildStatus::Reindexed, BuildStatus::Unchanged,
-                         std::move(warnings));
+  return {
+      .result =
+          {
+              .status = warnings.empty() ? BuildStatus::Reindexed
+                                         : BuildStatus::ReindexedWithWarnings,
+              .warnings = std::move(warnings),
+          },
+      .graph = std::move(new_graph),
+  };
 }
+
 } // namespace qdcg::core

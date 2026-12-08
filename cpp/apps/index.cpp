@@ -102,7 +102,8 @@ void print_warnings(const IndexResult &r) {
 
 int cmd_build(const Args &a) {
   IndexOptions opts{a.repo, a.repo / ".qdcg", current_git_head(a.repo)};
-  auto r = build_full(opts);
+  auto update = build_full(opts);
+  auto r = commit_snapshot(opts, update.graph, update.result);
 
   if (r.status == qdcg::core::BuildStatus::Failed) {
     std::println(stderr, "build failed: {}", r.error);
@@ -152,7 +153,8 @@ int cmd_reindex(const Args &a) {
 
   qdcg::core::IndexOptions opts{
       .repo = repo, .qdcg_dir = qdcg_dir, .git_head = git_head};
-  auto r = qdcg::core::build_incremental(opts);
+  auto update = qdcg::core::build_incremental(opts);
+  auto r = qdcg::core::commit_snapshot(opts, update.graph, update.result);
 
   if (r.status == qdcg::core::BuildStatus::Failed) {
     std::println(stderr, "reindex failed: {}", r.error);
