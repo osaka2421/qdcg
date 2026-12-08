@@ -16,13 +16,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-if(NOT DEFINED QDCG_BUILD_TESTS)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        set(QDCG_BUILD_TESTS ON CACHE BOOL "Build unit tests" FORCE)
-    else()
-        set(QDCG_BUILD_TESTS OFF CACHE BOOL "Build unit tests" FORCE)
-    endif()
-endif()
+set(QDCG_BUILD_TESTS ON CACHE BOOL "Build unit tests" FORCE)
 
 # packages
 
@@ -164,29 +158,27 @@ target_compile_options(qdcg-query PRIVATE
 
 # tests
 
-if(QDCG_BUILD_TESTS)
-    enable_testing()
+enable_testing()
 
-    file(GLOB_RECURSE QDCG_TEST_SRCS CONFIGURE_DEPENDS
-        ${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/*.cpp
-    )
+file(GLOB_RECURSE QDCG_TEST_SRCS CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/*.cpp
+)
 
-    add_executable(qdcg-tests ${QDCG_TEST_SRCS})
-    target_link_libraries(qdcg-tests PRIVATE qdcg-core doctest::doctest)
+add_executable(qdcg-tests ${QDCG_TEST_SRCS})
+target_link_libraries(qdcg-tests PRIVATE qdcg-core doctest::doctest)
 
-    target_compile_options(qdcg-tests PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang>:-O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
-        $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
-    )
+target_compile_options(qdcg-tests PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+)
 
-    target_include_directories(qdcg-tests
-        PUBLIC
-            ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
-        PRIVATE
-            ${CMAKE_CURRENT_BINARY_DIR}/generated
-            ${PROTO_SRC_DIR}
-    )
+target_include_directories(qdcg-tests
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
+    PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
+        ${PROTO_SRC_DIR}
+)
 
-    include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
-    doctest_discover_tests(qdcg-tests)
-endif()
+include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
+doctest_discover_tests(qdcg-tests)
