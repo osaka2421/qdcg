@@ -14,6 +14,10 @@ public:
   std::string module_name(const std::filesystem::path &abs_path) const override;
 
   SynResult extract_syn(const std::filesystem::path &abs_path) override;
+
+  SemaResult extract_sema(const Graph &graph,
+                          const std::filesystem::path &abs_path,
+                          const SynResult &synres) override;
 };
 
 } // namespace qdcg::core::lang::ts

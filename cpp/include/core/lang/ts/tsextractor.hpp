@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 namespace qdcg::core::lang::ts {
 
@@ -22,6 +23,16 @@ struct RawRef {
   std::uint64_t line;
 };
 
+struct RawImport {
+  NodeId src_local;
+  std::string module;
+  std::string name;
+  std::string alias;
+  std::uint32_t level;
+  bool is_from;
+  std::uint64_t line;
+};
+
 struct SynResult {
 private:
   struct TSTreeDeleter {
@@ -35,8 +46,20 @@ public:
   std::vector<Node> nodes;
   std::vector<LocalEdge> local_edges;
   std::vector<RawRef> unresolved_refs;
+  std::vector<RawImport> imports;
 
   std::unique_ptr<TSTree, TSTreeDeleter> tstree;
+};
+
+struct SemaEdge {
+  NodeId src_local;
+  NodeId dst;
+  EdgeKind kind;
+};
+
+struct SemaResult {
+  std::vector<SemaEdge> edges;
+  std::vector<RawRef> unresolved_refs;
 };
 
 struct TSExtractor {
@@ -56,6 +79,10 @@ public:
   module_name(const std::filesystem::path &abs_path) const = 0;
 
   virtual SynResult extract_syn(const std::filesystem::path &abs_path) = 0;
+
+  virtual SemaResult extract_sema(const Graph &graph,
+                                  const std::filesystem::path &abs_path,
+                                  const SynResult &synres) = 0;
 
 protected:
   const std::filesystem::path &repo_root() const { return repo_root_; }

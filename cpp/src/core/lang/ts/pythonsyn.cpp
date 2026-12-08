@@ -92,6 +92,13 @@ std::string scope_prefix(TSNode span_node, std::string_view source,
   return qualified;
 }
 
+std::string scope_prefix_including(TSNode fn, std::string_view source,
+                                   std::string_view module) {
+  TSNode body = child_by_field(fn, "body");
+
+  return scope_prefix(ts_node_is_null(body) ? fn : body, source, module);
+}
+
 Node make_node_with_prefix(TSNode span_node, TSNode name_node, NodeKind kind,
                            std::string_view source, std::string_view prefix) {
   std::string name(node_text(name_node, source));
@@ -207,14 +214,23 @@ std::optional<std::string> binding_prefix(TSNode span, std::string_view name,
   if (decl.global.contains(name))
     return std::string(module);
 
-  // Function-local and nonlocal bindings are not represented yet.
-  return std::nullopt;
+  if (decl.nonlocal.contains(name)) {
+    TSNode outer = nearest_function(fn);
+
+    if (ts_node_is_null(outer))
+      return std::nullopt;
+
+    return scope_prefix_including(outer, source, module);
+  }
+
+  return scope_prefix(span, source, module);
 }
 
 template <typename PrefixFn>
 void append_binding_nodes(TSNode target, TSNode span, NodeKind kind,
                           std::string_view source, std::vector<Node> &out,
-                          PrefixFn &prefix_for) {
+                          PrefixFn &prefix_for,
+                          std::unordered_set<std::uint32_t> *binding_names) {
   if (ts_node_is_null(target))
     return;
 
@@ -222,6 +238,9 @@ void append_binding_nodes(TSNode target, TSNode span, NodeKind kind,
 
   if (t == "identifier") {
     const std::string name(node_text(target, source));
+
+    if (binding_names)
+      binding_names->insert(ts_node_start_byte(target));
 
     if (auto prefix = prefix_for(target, name)) {
       out.push_back(make_node_with_prefix(span, target, kind, source, *prefix));
@@ -243,13 +262,15 @@ void append_binding_nodes(TSNode target, TSNode span, NodeKind kind,
       TSNode child = ts_node_child(target, i);
 
       if (ts_node_is_named(child))
-        append_binding_nodes(child, span, kind, source, out, prefix_for);
+        append_binding_nodes(child, span, kind, source, out, prefix_for,
+                             binding_names);
     }
   }
 }
 
 void append_parameter_node(TSNode param, std::string_view source,
-                           std::string_view prefix, std::vector<Node> &out) {
+                           std::string_view prefix, std::vector<Node> &out,
+                           std::unordered_set<std::uint32_t> *binding_names) {
   auto prefix_for = [&](TSNode, std::string_view) {
     return std::optional<std::string>(prefix);
   };
@@ -259,7 +280,7 @@ void append_parameter_node(TSNode param, std::string_view source,
   if (t == "identifier" || t == "list_splat_pattern" ||
       t == "dictionary_splat_pattern" || t == "tuple_pattern") {
     append_binding_nodes(param, param, NodeKind::Parameter, source, out,
-                         prefix_for);
+                         prefix_for, binding_names);
     return;
   }
 
@@ -268,7 +289,7 @@ void append_parameter_node(TSNode param, std::string_view source,
 
     if (!ts_node_is_null(name)) {
       append_binding_nodes(name, param, NodeKind::Parameter, source, out,
-                           prefix_for);
+                           prefix_for, binding_names);
     }
 
     return;
@@ -288,16 +309,16 @@ void append_parameter_node(TSNode param, std::string_view source,
       if (ct == "identifier" || ct == "list_splat_pattern" ||
           ct == "dictionary_splat_pattern") {
         append_binding_nodes(child, param, NodeKind::Parameter, source, out,
-                             prefix_for);
+                             prefix_for, binding_names);
         break;
       }
     }
   }
 }
 
-void append_function_parameters(TSNode fn, std::string_view source,
-                                std::string_view module,
-                                std::vector<Node> &out) {
+void append_function_parameters(
+    TSNode fn, std::string_view source, std::string_view module,
+    std::vector<Node> &out, std::unordered_set<std::uint32_t> *binding_names) {
   TSNode params = child_by_field(fn, "parameters");
 
   if (ts_node_is_null(params))
@@ -310,7 +331,7 @@ void append_function_parameters(TSNode fn, std::string_view source,
     TSNode child = ts_node_child(params, i);
 
     if (ts_node_is_named(child))
-      append_parameter_node(child, source, prefix, out);
+      append_parameter_node(child, source, prefix, out, binding_names);
   }
 }
 
@@ -391,6 +412,276 @@ void append_inherit_refs(TSNode class_node, NodeId class_local,
         .line = node_start_line(child),
     });
   }
+}
+
+std::string_view child_field_name(TSNode parent, std::uint32_t index) {
+  const char *field = ts_node_field_name_for_child(parent, index);
+
+  return field ? std::string_view(field) : std::string_view{};
+}
+
+std::string import_module_name(TSNode node, std::string_view source,
+                               std::uint32_t &level) {
+  level = 0;
+
+  if (ts_node_is_null(node))
+    return {};
+
+  std::string_view text = node_text(node, source);
+
+  while (level < text.size() && text[level] == '.')
+    ++level;
+
+  return std::string(text.substr(level));
+}
+
+void append_import_facts(TSNode n, std::string_view source, NodeId src_local,
+                         SynResult &res) {
+  if (ts_node_type(n) == std::string_view("import_statement")) {
+    const std::uint32_t count = ts_node_child_count(n);
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+      if (child_field_name(n, i) != std::string_view("name"))
+        continue;
+
+      TSNode child = ts_node_child(n, i);
+      TSNode name_node = child;
+      TSNode alias_node = {};
+
+      if (ts_node_type(child) == std::string_view("aliased_import")) {
+        name_node = child_by_field(child, "name");
+        alias_node = child_by_field(child, "alias");
+      }
+
+      res.imports.push_back({
+          .src_local = src_local,
+          .module = std::string(node_text(name_node, source)),
+          .name = {},
+          .alias = alias_node.id ? std::string(node_text(alias_node, source))
+                                 : std::string{},
+          .level = 0,
+          .is_from = false,
+          .line = node_start_line(n),
+      });
+    }
+
+    return;
+  }
+
+  if (ts_node_type(n) != std::string_view("import_from_statement"))
+    return;
+
+  std::uint32_t level = 0;
+  const std::string module =
+      import_module_name(child_by_field(n, "module_name"), source, level);
+
+  const std::uint32_t count = ts_node_child_count(n);
+
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::string_view field = child_field_name(n, i);
+    TSNode child = ts_node_child(n, i);
+
+    if (field == std::string_view("name")) {
+      TSNode name_node = child;
+      TSNode alias_node = {};
+
+      if (ts_node_type(child) == std::string_view("aliased_import")) {
+        name_node = child_by_field(child, "name");
+        alias_node = child_by_field(child, "alias");
+      }
+
+      res.imports.push_back({
+          .src_local = src_local,
+          .module = module,
+          .name = std::string(node_text(name_node, source)),
+          .alias = alias_node.id ? std::string(node_text(alias_node, source))
+                                 : std::string{},
+          .level = level,
+          .is_from = true,
+          .line = node_start_line(n),
+      });
+    } else if (ts_node_type(child) == std::string_view("wildcard_import")) {
+      res.imports.push_back({
+          .src_local = src_local,
+          .module = module,
+          .name = "*",
+          .alias = {},
+          .level = level,
+          .is_from = true,
+          .line = node_start_line(n),
+      });
+    }
+  }
+}
+
+bool node_within(TSNode node, TSNode container) {
+  if (ts_node_is_null(container))
+    return false;
+
+  return ts_node_start_byte(node) >= ts_node_start_byte(container) &&
+         ts_node_end_byte(node) <= ts_node_end_byte(container);
+}
+
+bool is_binding_target(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  while (!ts_node_is_null(parent)) {
+    std::string_view t = ts_node_type(parent);
+
+    if (t == "assignment" || t == "augmented_assignment" ||
+        t == "for_statement" || t == "named_expression" ||
+        t == "type_alias_statement") {
+      const char *field = t == "named_expression" ? "name" : "left";
+
+      if (node_within(n, child_by_field(parent, field)))
+        return true;
+    }
+
+    if (t == "as_pattern" || t == "except_clause") {
+      if (node_within(n, child_by_field(parent, "alias")))
+        return true;
+    }
+
+    if (t == "function_definition" || t == "class_definition" ||
+        t == "lambda" || t == "module")
+      break;
+
+    parent = ts_node_parent(parent);
+  }
+
+  return false;
+}
+
+bool is_inside_import(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  while (!ts_node_is_null(parent)) {
+    std::string_view t = ts_node_type(parent);
+
+    if (t == "import_statement" || t == "import_from_statement")
+      return true;
+
+    parent = ts_node_parent(parent);
+  }
+
+  return false;
+}
+
+bool is_inside_declaration(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  while (!ts_node_is_null(parent)) {
+    std::string_view t = ts_node_type(parent);
+
+    if (t == "global_statement" || t == "nonlocal_statement")
+      return true;
+
+    parent = ts_node_parent(parent);
+  }
+
+  return false;
+}
+
+bool is_inside_superclasses(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  while (!ts_node_is_null(parent)) {
+    if (ts_node_type(parent) == std::string_view("class_definition")) {
+      TSNode superclasses = child_by_field(parent, "superclasses");
+      return node_within(n, superclasses);
+    }
+
+    if (ts_node_type(parent) == std::string_view("function_definition") ||
+        ts_node_type(parent) == std::string_view("lambda"))
+      return false;
+
+    parent = ts_node_parent(parent);
+  }
+
+  return false;
+}
+
+bool is_call_function(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  if (ts_node_is_null(parent) ||
+      ts_node_type(parent) != std::string_view("call"))
+    return false;
+
+  return ts_node_eq(child_by_field(parent, "function"), n);
+}
+
+bool is_keyword_argument_name(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  if (ts_node_is_null(parent) ||
+      ts_node_type(parent) != std::string_view("keyword_argument"))
+    return false;
+
+  return ts_node_eq(child_by_field(parent, "name"), n);
+}
+
+bool is_nested_attribute(TSNode n) {
+  TSNode parent = ts_node_parent(n);
+
+  if (ts_node_is_null(parent) ||
+      ts_node_type(parent) != std::string_view("attribute"))
+    return false;
+
+  return ts_node_eq(child_by_field(parent, "object"), n);
+}
+
+void append_reference_refs(
+    TSNode root, std::string_view source,
+    const std::unordered_map<std::uint32_t, NodeId> &local_defs,
+    const std::unordered_set<std::uint32_t> &binding_names, SynResult &res) {
+  walk_preorder(root, [&](TSNode n) {
+    if (!ts_node_is_named(n))
+      return true;
+
+    const std::string_view t = ts_node_type(n);
+    const bool identifier = t == "identifier";
+    const bool attribute = t == "attribute";
+
+    if (!identifier && !attribute)
+      return true;
+
+    if (binding_names.contains(ts_node_start_byte(n)) || is_binding_target(n) ||
+        is_inside_import(n) || is_inside_declaration(n) ||
+        is_inside_superclasses(n) || is_call_function(n))
+      return true;
+
+    if (identifier) {
+      TSNode parent = ts_node_parent(n);
+
+      if (!ts_node_is_null(parent) &&
+          ts_node_type(parent) == std::string_view("attribute"))
+        return true;
+
+      if (is_keyword_argument_name(n))
+        return true;
+    } else if (is_nested_attribute(n)) {
+      return true;
+    }
+
+    std::string target(node_text(n, source));
+
+    if (target.empty())
+      return true;
+
+    if (attribute && (target.find('(') != std::string::npos ||
+                      target.find('[') != std::string::npos))
+      return true;
+
+    res.unresolved_refs.push_back({
+        .src_local = nearest_local_definition(n, local_defs),
+        .target = std::move(target),
+        .kind = EdgeKind::References,
+        .line = node_start_line(n),
+    });
+
+    return true;
+  });
 }
 
 void append_local_edges(SynResult &res) {
@@ -480,6 +771,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
   const std::string module = module_name(abs_path);
   DeclarationsCache declarations;
   std::unordered_map<std::uint32_t, NodeId> local_defs;
+  std::unordered_set<std::uint32_t> binding_names;
 
   walk_preorder(root, [&](TSNode n) {
     if (!ts_node_is_named(n))
@@ -493,6 +785,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       res.nodes.push_back(
           make_node(n, n_name, NodeKind::Class, source, module));
       local_defs.emplace(ts_node_start_byte(n), local);
+      binding_names.insert(ts_node_start_byte(n_name));
       append_inherit_refs(n, local, source, res);
     }
 
@@ -502,7 +795,8 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       res.nodes.push_back(
           make_node(n, n_name, function_kind(n), source, module));
       local_defs.emplace(ts_node_start_byte(n), local);
-      append_function_parameters(n, source, module, res.nodes);
+      binding_names.insert(ts_node_start_byte(n_name));
+      append_function_parameters(n, source, module, res.nodes, &binding_names);
     }
 
     else if (t == "assignment" || t == "augmented_assignment") {
@@ -512,7 +806,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       };
 
       append_binding_nodes(left, n, NodeKind::Variable, source, res.nodes,
-                           prefix_for);
+                           prefix_for, &binding_names);
     }
 
     else if (t == "for_statement") {
@@ -522,7 +816,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       };
 
       append_binding_nodes(left, n, NodeKind::Variable, source, res.nodes,
-                           prefix_for);
+                           prefix_for, &binding_names);
     }
 
     else if (t == "as_pattern" || t == "except_clause") {
@@ -532,7 +826,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       };
 
       append_binding_nodes(alias, n, NodeKind::Variable, source, res.nodes,
-                           prefix_for);
+                           prefix_for, &binding_names);
     }
 
     else if (t == "named_expression") {
@@ -542,7 +836,7 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       };
 
       append_binding_nodes(name, n, NodeKind::Variable, source, res.nodes,
-                           prefix_for);
+                           prefix_for, &binding_names);
     }
 
     else if (t == "type_alias_statement") {
@@ -553,16 +847,22 @@ PythonTSExtractor::extract_syn(const std::filesystem::path &abs_path) {
       };
 
       append_binding_nodes(name, n, NodeKind::Variable, source, res.nodes,
-                           prefix_for);
+                           prefix_for, &binding_names);
     }
 
     else if (t == "call") {
       append_call_ref(n, source, local_defs, res);
     }
 
+    else if (t == "import_statement" || t == "import_from_statement") {
+      append_import_facts(n, source, nearest_local_definition(n, local_defs),
+                          res);
+    }
+
     return true;
   });
 
+  append_reference_refs(root, source, local_defs, binding_names, res);
   append_local_edges(res);
 
   return res;

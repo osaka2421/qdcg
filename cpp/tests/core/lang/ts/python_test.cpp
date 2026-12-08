@@ -7,9 +7,50 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
+#include <string_view>
+#include <vector>
 
 using namespace qdcg::core;
+
+namespace {
+
+NodeId add_syn_to_graph(Graph &graph, const std::filesystem::path &repo,
+                        const std::filesystem::path &file,
+                        const lang::ts::SynResult &syn,
+                        std::vector<NodeId> &local_to_global) {
+  const auto relative = std::filesystem::relative(file, repo).generic_string();
+
+  const FileId file_id = graph.add_file(
+      {.path = relative, .sha256 = "", .language = Lang::Python});
+
+  const NodeId file_node = graph.add_node({.kind = NodeKind::File,
+                                           .name = file.filename().string(),
+                                           .qualified_name = relative,
+                                           .file_id = file_id,
+                                           .start_line = 1,
+                                           .end_line = 1});
+
+  local_to_global.clear();
+  local_to_global.reserve(syn.nodes.size());
+
+  for (const Node &node : syn.nodes) {
+    Node copy = node;
+    copy.file_id = file_id;
+    local_to_global.push_back(graph.add_node(std::move(copy)));
+  }
+
+  for (const lang::ts::LocalEdge &edge : syn.local_edges) {
+    graph.add_edge({.src = local_to_global[edge.src_local],
+                    .dst = local_to_global[edge.dst_local],
+                    .kind = edge.kind});
+  }
+
+  return file_node;
+}
+
+} // namespace
 
 TEST_CASE("PythonTSExtractor: hello world") {
   auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-main";
@@ -109,9 +150,12 @@ TEST_CASE("PythonTSExtractor: function-local variables vs global variables") {
 
   std::filesystem::remove_all(repo);
 
-  CHECK(res.nodes.size() == 2);
+  CHECK(res.nodes.size() == 3);
   CHECK(res.nodes[0].kind == NodeKind::Variable);
+  CHECK(res.nodes[0].qualified_name == "test.x");
   CHECK(res.nodes[1].kind == NodeKind::Function);
+  CHECK(res.nodes[2].kind == NodeKind::Variable);
+  CHECK(res.nodes[2].qualified_name == "test.f.x");
 }
 
 TEST_CASE("PythonTSExtractor: syntax error throws extraction_error") {
@@ -293,12 +337,12 @@ TEST_CASE("PythonTSExtractor: module and class binding forms") {
   CHECK(names.contains("test.w"));
   CHECK(names.contains("test.ModAlias"));
 
-  CHECK_FALSE(names.contains("test.f.local"));
-  CHECK_FALSE(names.contains("test.f.x"));
-  CHECK_FALSE(names.contains("test.f.y"));
-  CHECK_FALSE(names.contains("test.f.z"));
-  CHECK_FALSE(names.contains("test.f.q"));
-  CHECK_FALSE(names.contains("test.f.L"));
+  CHECK(names.contains("test.f.local"));
+  CHECK(names.contains("test.f.x"));
+  CHECK(names.contains("test.f.y"));
+  CHECK(names.contains("test.f.z"));
+  CHECK(names.contains("test.f.q"));
+  CHECK(names.contains("test.f.L"));
 }
 
 TEST_CASE("PythonTSExtractor: global assignments bind to module scope") {
@@ -461,10 +505,275 @@ TEST_CASE("PythonTSExtractor: local edges and unresolved refs") {
         });
   };
 
-  CHECK(res.unresolved_refs.size() == 4);
+  CHECK(res.unresolved_refs.size() == 5);
 
   CHECK(has_raw_ref(index_of("test.C"), "Base", EdgeKind::Inherits, 3));
   CHECK(has_raw_ref(index_of("test.C.m"), "self.helper", EdgeKind::Calls, 6));
   CHECK(has_raw_ref(index_of("test.C.m"), "free", EdgeKind::Calls, 7));
   CHECK(has_raw_ref(kInvalidNodeId, "free", EdgeKind::Calls, 12));
+  CHECK(has_raw_ref(index_of("test.C.m"), "x", EdgeKind::References, 7));
+}
+
+TEST_CASE("PythonTSExtractor: extract_sema resolves calls and inheritance") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-sema";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  auto file = repo / "test.py";
+
+  {
+    std::ofstream f(file);
+    f << "class Base:\n"
+         "    pass\n"
+         "class C(Base):\n"
+         "    def run(self):\n"
+         "        self.helper()\n"
+         "        helper()\n"
+         "        C.helper()\n"
+         "        Base()\n"
+         "        missing()\n"
+         "    def helper(self):\n"
+         "        pass\n"
+         "def helper():\n"
+         "    pass\n"
+         "helper()\n";
+  }
+
+  lang::ts::PythonTSExtractor ex(repo);
+  auto syn = ex.extract_syn(file);
+
+  Graph graph;
+  std::vector<NodeId> local_to_global;
+  const NodeId file_node =
+      add_syn_to_graph(graph, repo, file, syn, local_to_global);
+  graph.build_indexes();
+
+  auto sema = ex.extract_sema(graph, file, syn);
+
+  std::filesystem::remove_all(repo);
+
+  auto local_index = [&](std::string_view qualified_name) -> NodeId {
+    for (NodeId i = 0; i < syn.nodes.size(); ++i) {
+      if (syn.nodes[i].qualified_name == qualified_name)
+        return i;
+    }
+
+    return kInvalidNodeId;
+  };
+
+  auto global_index = [&](std::string_view qualified_name) -> NodeId {
+    auto ids = graph.find_exact(qualified_name);
+    REQUIRE(ids.size() == 1);
+    return ids.front();
+  };
+
+  auto has_edge = [&](NodeId src_local, std::string_view dst_name,
+                      EdgeKind kind) {
+    const NodeId dst = global_index(dst_name);
+
+    return std::ranges::any_of(sema.edges, [&](const lang::ts::SemaEdge &edge) {
+      return edge.src_local == src_local && edge.dst == dst &&
+             edge.kind == kind;
+    });
+  };
+
+  CHECK(has_edge(local_index("test.C"), "test.Base", EdgeKind::Inherits));
+  CHECK(has_edge(local_index("test.C.run"), "test.C.helper", EdgeKind::Calls));
+  CHECK(has_edge(local_index("test.C.run"), "test.helper", EdgeKind::Calls));
+  CHECK(has_edge(local_index("test.C.run"), "test.Base", EdgeKind::Calls));
+  CHECK(has_edge(kInvalidNodeId, "test.helper", EdgeKind::Calls));
+
+  REQUIRE(sema.unresolved_refs.size() == 1);
+  CHECK(sema.unresolved_refs[0].target == "missing");
+  CHECK(sema.unresolved_refs[0].kind == EdgeKind::Calls);
+
+  // The module-level source maps to the file node.
+  CHECK(file_node != kInvalidNodeId);
+  CHECK(local_to_global.size() == syn.nodes.size());
+}
+
+TEST_CASE("PythonTSExtractor: extract_sema resolves unique cross-file calls") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-sema-cross";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  auto a_file = repo / "a.py";
+  auto b_file = repo / "b.py";
+
+  {
+    std::ofstream(a_file) << "def shared():\n"
+                             "    pass\n";
+    std::ofstream(b_file) << "def use():\n"
+                             "    shared()\n";
+  }
+
+  lang::ts::PythonTSExtractor ex(repo);
+  auto a_syn = ex.extract_syn(a_file);
+  auto b_syn = ex.extract_syn(b_file);
+
+  Graph graph;
+  std::vector<NodeId> a_ids;
+  std::vector<NodeId> b_ids;
+
+  add_syn_to_graph(graph, repo, a_file, a_syn, a_ids);
+  add_syn_to_graph(graph, repo, b_file, b_syn, b_ids);
+  graph.build_indexes();
+
+  auto sema = ex.extract_sema(graph, b_file, b_syn);
+
+  auto shared = graph.find_exact("a.shared");
+  REQUIRE(shared.size() == 1);
+
+  CHECK(sema.unresolved_refs.empty());
+  CHECK(std::ranges::any_of(sema.edges, [&](const lang::ts::SemaEdge &edge) {
+    return edge.src_local == 0 && edge.dst == shared.front() &&
+           edge.kind == EdgeKind::Calls;
+  }));
+
+  std::filesystem::remove_all(repo);
+}
+
+TEST_CASE("PythonTSExtractor: import facts") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-imports";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  auto file = repo / "test.py";
+
+  {
+    std::ofstream f(file);
+    f << "import a\n"
+         "import a.b as m\n"
+         "from pkg import C, func as f\n"
+         "from .mod import x as y\n"
+         "from .. import z\n"
+         "from pkg import *\n";
+  }
+
+  lang::ts::PythonTSExtractor ex(repo);
+  auto syn = ex.extract_syn(file);
+
+  std::filesystem::remove_all(repo);
+
+  REQUIRE(syn.imports.size() == 7);
+
+  CHECK(syn.imports[0].module == "a");
+  CHECK(syn.imports[0].name.empty());
+  CHECK(syn.imports[0].alias.empty());
+  CHECK_FALSE(syn.imports[0].is_from);
+
+  CHECK(syn.imports[1].module == "a.b");
+  CHECK(syn.imports[1].alias == "m");
+  CHECK_FALSE(syn.imports[1].is_from);
+
+  CHECK(syn.imports[2].module == "pkg");
+  CHECK(syn.imports[2].name == "C");
+  CHECK(syn.imports[2].is_from);
+
+  CHECK(syn.imports[3].module == "pkg");
+  CHECK(syn.imports[3].name == "func");
+  CHECK(syn.imports[3].alias == "f");
+
+  CHECK(syn.imports[4].module == "mod");
+  CHECK(syn.imports[4].level == 1);
+  CHECK(syn.imports[4].name == "x");
+  CHECK(syn.imports[4].alias == "y");
+
+  CHECK(syn.imports[5].module.empty());
+  CHECK(syn.imports[5].level == 2);
+  CHECK(syn.imports[5].name == "z");
+
+  CHECK(syn.imports[6].module == "pkg");
+  CHECK(syn.imports[6].name == "*");
+}
+
+TEST_CASE("PythonTSExtractor: extract_sema resolves imports and references") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-ts-sema-imports";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo / "pkg");
+
+  auto init_file = repo / "pkg" / "__init__.py";
+  auto base_file = repo / "pkg" / "base.py";
+  auto util_file = repo / "pkg" / "util.py";
+  auto app_file = repo / "app.py";
+
+  std::ofstream{init_file};
+  std::ofstream(base_file) << "class Base:\n"
+                              "    pass\n";
+  std::ofstream(util_file) << "def helper():\n"
+                              "    pass\n";
+  std::ofstream(app_file) << "from pkg.base import Base\n"
+                             "from pkg import util\n"
+                             "import pkg.util as u\n"
+                             "\n"
+                             "class C(Base):\n"
+                             "    def run(self):\n"
+                             "        util.helper()\n"
+                             "        u.helper()\n"
+                             "        helper_ref = Base\n"
+                             "        return helper_ref\n";
+
+  lang::ts::PythonTSExtractor ex(repo);
+
+  auto init_syn = ex.extract_syn(init_file);
+  auto base_syn = ex.extract_syn(base_file);
+  auto util_syn = ex.extract_syn(util_file);
+  auto app_syn = ex.extract_syn(app_file);
+
+  Graph graph;
+  std::vector<NodeId> init_ids;
+  std::vector<NodeId> base_ids;
+  std::vector<NodeId> util_ids;
+  std::vector<NodeId> app_ids;
+
+  const NodeId init_node =
+      add_syn_to_graph(graph, repo, init_file, init_syn, init_ids);
+  const NodeId base_node =
+      add_syn_to_graph(graph, repo, base_file, base_syn, base_ids);
+  const NodeId util_node =
+      add_syn_to_graph(graph, repo, util_file, util_syn, util_ids);
+  const NodeId app_node =
+      add_syn_to_graph(graph, repo, app_file, app_syn, app_ids);
+  graph.build_indexes();
+
+  auto sema = ex.extract_sema(graph, app_file, app_syn);
+
+  std::filesystem::remove_all(repo);
+
+  auto global_index = [&](std::string_view qualified_name) -> NodeId {
+    auto ids = graph.find_exact(qualified_name);
+    REQUIRE(ids.size() == 1);
+    return ids.front();
+  };
+
+  auto local_index = [&](std::string_view qualified_name) -> NodeId {
+    for (NodeId i = 0; i < app_syn.nodes.size(); ++i) {
+      if (app_syn.nodes[i].qualified_name == qualified_name)
+        return i;
+    }
+
+    return kInvalidNodeId;
+  };
+
+  auto has_edge = [&](NodeId src_local, NodeId dst, EdgeKind kind) {
+    return std::ranges::any_of(sema.edges, [&](const lang::ts::SemaEdge &edge) {
+      return edge.src_local == src_local && edge.dst == dst &&
+             edge.kind == kind;
+    });
+  };
+
+  CHECK(has_edge(kInvalidNodeId, base_node, EdgeKind::Imports));
+  CHECK(has_edge(kInvalidNodeId, init_node, EdgeKind::Imports));
+  CHECK(has_edge(kInvalidNodeId, util_node, EdgeKind::Imports));
+
+  CHECK(has_edge(local_index("app.C"), global_index("pkg.base.Base"),
+                 EdgeKind::Inherits));
+  CHECK(has_edge(local_index("app.C.run"), global_index("pkg.util.helper"),
+                 EdgeKind::Calls));
+  CHECK(has_edge(local_index("app.C.run"), global_index("pkg.base.Base"),
+                 EdgeKind::References));
+  CHECK(has_edge(local_index("app.C.run"), global_index("app.C.run.helper_ref"),
+                 EdgeKind::References));
+
+  CHECK(app_node != kInvalidNodeId);
 }
