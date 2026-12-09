@@ -109,7 +109,7 @@ TEST_CASE("find_def: exact match returns one result") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "test.main"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "test.main"});
 
   CHECK(r["status"] == true);
   REQUIRE(r["results"].size() == 1);
@@ -139,7 +139,7 @@ TEST_CASE("find_def: fuzzy match returns all candidates") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "parse"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "parse"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"].size() == 2);
@@ -164,7 +164,7 @@ TEST_CASE("find_def: exact match wins, fuzzy not included") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "x"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "x"});
 
   REQUIRE(r["results"].size() == 1);
   CHECK(r["results"][0]["qualified_name"] == "x");
@@ -189,7 +189,7 @@ TEST_CASE("find_def: exact miss falls back to fuzzy") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "x"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "x"});
 
   REQUIRE(r["results"].size() == 2);
   CHECK(r["results"][0]["qualified_name"] == "a.x");
@@ -200,7 +200,7 @@ TEST_CASE("find_def: unknown symbol returns empty results, status true") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "nope"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "nope"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"].is_array());
@@ -211,7 +211,7 @@ TEST_CASE("find_def: skips file nodes") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "find_def", .symbol = "test.py"});
+  auto r = q.exec_query(QueryRequest{.op = "find_def", .symbol = "test.py"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"].empty());
@@ -222,7 +222,7 @@ TEST_CASE("find_refs: context -1 returns no snippet") {
   QueryEngine q(f.g);
 
   auto r = q.exec_query(
-      Query{.op = "find_refs", .symbol = "test.target", .context = -1});
+      QueryRequest{.op = "find_refs", .symbol = "test.target", .context = -1});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
@@ -234,7 +234,7 @@ TEST_CASE("find_refs: context 0 returns matching line only") {
   QueryEngine q(f.g);
 
   auto r = q.exec_query(
-      Query{.op = "find_refs", .symbol = "test.target", .context = 0});
+      QueryRequest{.op = "find_refs", .symbol = "test.target", .context = 0});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
@@ -246,7 +246,7 @@ TEST_CASE("find_refs: positive context returns surrounding lines") {
   QueryEngine q(f.g);
 
   auto r = q.exec_query(
-      Query{.op = "find_refs", .symbol = "test.target", .context = 1});
+      QueryRequest{.op = "find_refs", .symbol = "test.target", .context = 1});
 
   REQUIRE(r["results"].size() == 1);
   REQUIRE(r["results"][0]["references"].size() == 1);
@@ -258,7 +258,7 @@ TEST_CASE("find_def: unknown op returns error envelope") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "nonexistent_op", .symbol = "x"});
+  auto r = q.exec_query(QueryRequest{.op = "nonexistent_op", .symbol = "x"});
 
   CHECK(r["status"] == false);
   CHECK(r.contains("error"));
@@ -296,7 +296,7 @@ TEST_CASE("find_refs: returns incoming edges grouped by file") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "a.foo"});
+  auto r = q.exec_query(QueryRequest{.op = "find_refs", .symbol = "a.foo"});
 
   CHECK(r["status"] == true);
   REQUIRE(r["results"].size() == 2);
@@ -344,7 +344,7 @@ TEST_CASE("find_refs: multiple references in same file are grouped") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "a.foo"});
+  auto r = q.exec_query(QueryRequest{.op = "find_refs", .symbol = "a.foo"});
 
   auto it = std::find_if(r["results"].begin(), r["results"].end(),
                          [](const auto &e) { return e["file"] == "a.py"; });
@@ -360,7 +360,8 @@ TEST_CASE("find_refs: no incoming edges returns empty results") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "nonexistent"});
+  auto r =
+      q.exec_query(QueryRequest{.op = "find_refs", .symbol = "nonexistent"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"].empty());
@@ -370,7 +371,7 @@ TEST_CASE("find_refs: skips file nodes as targets") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "test.py"});
+  auto r = q.exec_query(QueryRequest{.op = "find_refs", .symbol = "test.py"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"].empty());
@@ -398,7 +399,7 @@ TEST_CASE("call_graph: direct caller and callee") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "a.a"});
+  auto r = q.exec_query(QueryRequest{.op = "call_graph", .symbol = "a.a"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"]["nodes"].size() == 2);
@@ -446,7 +447,7 @@ TEST_CASE("call_graph: diamond dedups nodes") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "a.A"});
+  auto r = q.exec_query(QueryRequest{.op = "call_graph", .symbol = "a.A"});
 
   CHECK(r["results"]["nodes"].size() == 4);
   CHECK(r["results"]["edges"].size() == 4);
@@ -474,8 +475,8 @@ TEST_CASE("call_graph: depth limit bounds traversal") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r =
-      q.exec_query(Query{.op = "call_graph", .symbol = "a.A", .context = 2});
+  auto r = q.exec_query(
+      QueryRequest{.op = "call_graph", .symbol = "a.A", .context = 2});
 
   CHECK(r["results"]["nodes"].size() == 3);
   CHECK(r["results"]["edges"].size() == 2);
@@ -485,7 +486,8 @@ TEST_CASE("call_graph: no outgoing calls gives single node") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "test.main"});
+  auto r =
+      q.exec_query(QueryRequest{.op = "call_graph", .symbol = "test.main"});
 
   CHECK(r["results"]["nodes"].size() == 1);
   CHECK(r["results"]["nodes"][0]["name"] == "main");
@@ -497,7 +499,7 @@ TEST_CASE("call_graph: unknown symbol returns empty") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "nope"});
+  auto r = q.exec_query(QueryRequest{.op = "call_graph", .symbol = "nope"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"]["nodes"].empty());
@@ -508,7 +510,8 @@ TEST_CASE("file_context: returns nodes in file, sorted by start_line") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "file_context", .symbol = "test.py"});
+  auto r =
+      q.exec_query(QueryRequest{.op = "file_context", .symbol = "test.py"});
 
   CHECK(r["status"] == true);
 
@@ -534,7 +537,8 @@ TEST_CASE("file_context: file node not included in results") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r = q.exec_query(Query{.op = "file_context", .symbol = "test.py"});
+  auto r =
+      q.exec_query(QueryRequest{.op = "file_context", .symbol = "test.py"});
   for (const auto &n : r["results"]["nodes"]) {
     CHECK(n["kind"] != "file");
   }
@@ -544,8 +548,8 @@ TEST_CASE("file_context: unknown path returns empty") {
   auto [g, fid, nids] = make_single_file_graph();
   QueryEngine q(g);
 
-  auto r =
-      q.exec_query(Query{.op = "file_context", .symbol = "nonexistent.py"});
+  auto r = q.exec_query(
+      QueryRequest{.op = "file_context", .symbol = "nonexistent.py"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"]["nodes"].empty());
@@ -562,7 +566,8 @@ TEST_CASE("file_context: empty file (only file node) returns no nodes") {
   g.build_indexes();
 
   QueryEngine q(g);
-  auto r = q.exec_query(Query{.op = "file_context", .symbol = "empty.py"});
+  auto r =
+      q.exec_query(QueryRequest{.op = "file_context", .symbol = "empty.py"});
 
   CHECK(r["status"] == true);
   CHECK(r["results"]["nodes"].empty());
@@ -596,12 +601,12 @@ TEST_CASE("file_context: multiple files are separated correctly") {
 
   QueryEngine q(g);
 
-  auto ra = q.exec_query(Query{.op = "file_context", .symbol = "a.py"});
+  auto ra = q.exec_query(QueryRequest{.op = "file_context", .symbol = "a.py"});
   REQUIRE(ra["results"]["nodes"].size() == 1);
   CHECK(ra["results"]["nodes"][0]["name"] == "fa");
   CHECK(ra["results"]["nodes"][0]["qualified_name"] == "a.fa");
 
-  auto rb = q.exec_query(Query{.op = "file_context", .symbol = "b.py"});
+  auto rb = q.exec_query(QueryRequest{.op = "file_context", .symbol = "b.py"});
   REQUIRE(rb["results"]["nodes"].size() == 1);
   CHECK(rb["results"]["nodes"][0]["name"] == "fb");
   CHECK(rb["results"]["nodes"][0]["qualified_name"] == "b.fb");

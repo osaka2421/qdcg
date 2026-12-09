@@ -1,0 +1,127 @@
+#include "core/queries/common.hpp"
+
+#include <algorithm>
+
+#include <fstream>
+#include <sstream>
+
+namespace qdcg::core::queries {
+
+nlohmann::json to_json(NodeKind k) {
+  switch (k) {
+  case NodeKind::File:
+    return "file";
+  case NodeKind::Module:
+    return "module";
+  case NodeKind::Class:
+    return "class";
+  case NodeKind::Function:
+    return "function";
+  case NodeKind::Method:
+    return "method";
+  case NodeKind::Variable:
+    return "variable";
+  case NodeKind::Parameter:
+    return "parameter";
+  case NodeKind::Unspecified:
+  default:
+    return "unspecified";
+  }
+}
+
+nlohmann::json to_json(EdgeKind k) {
+  switch (k) {
+  case EdgeKind::Contains:
+    return "contains";
+  case EdgeKind::Defines:
+    return "defines";
+  case EdgeKind::References:
+    return "references";
+  case EdgeKind::Calls:
+    return "calls";
+  case EdgeKind::Imports:
+    return "imports";
+  case EdgeKind::Inherits:
+    return "inherits";
+  case EdgeKind::Unspecified:
+  default:
+    return "unspecified";
+  }
+}
+
+std::vector<NodeId> resolve_symbol_candidates(const Graph &graph,
+                                              std::string_view symbol) {
+  std::vector<NodeId> candidates;
+
+  auto exact = graph.find_exact(symbol);
+  if (!exact.empty()) {
+    candidates.assign(exact.begin(), exact.end());
+  } else {
+    auto fuzzy = graph.find_fuzzy(symbol);
+    candidates.assign(fuzzy.begin(), fuzzy.end());
+  }
+
+  return candidates;
+}
+
+std::optional<std::string> get_snippet(const std::string &file_path,
+                                       std::uint64_t start_line,
+                                       std::uint64_t end_line,
+                                       std::int64_t context) {
+  if (context == -1)
+    return std::nullopt;
+
+  std::ifstream file(file_path);
+  if (!file.is_open())
+    return std::nullopt;
+
+  std::vector<std::string> lines;
+  std::string line;
+
+  while (std::getline(file, line))
+    lines.push_back(line);
+
+  if (start_line == 0 || end_line < start_line || end_line > lines.size())
+    return std::nullopt;
+
+  std::uint64_t first = start_line;
+  std::uint64_t last = end_line;
+
+  if (context > 0) {
+    first = start_line > static_cast<std::uint64_t>(context)
+                ? start_line - context
+                : 1;
+
+    last = std::min(static_cast<std::uint64_t>(lines.size()),
+                    end_line + static_cast<std::uint64_t>(context));
+  }
+
+  std::ostringstream result;
+
+  for (std::uint64_t i = first; i <= last; ++i)
+    result << lines[i - 1] << '\n';
+
+  return result.str();
+}
+
+nlohmann::ordered_json make_success_response(std::string_view op,
+                                             nlohmann::ordered_json results) {
+  return {
+      {"format_version", kFormatVersion},
+      {"op", op},
+      {"status", true},
+      {"results", std::move(results)},
+  };
+}
+
+nlohmann::ordered_json make_error_response(std::string_view op,
+                                           std::string_view error) {
+  return {
+      {"format_version", kFormatVersion},
+      {"op", op},
+      {"status", false},
+      {"error", error},
+  };
+}
+
+} // namespace qdcg::core::queries

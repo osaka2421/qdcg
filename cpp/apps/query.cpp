@@ -13,11 +13,11 @@ using namespace qdcg::core;
 
 namespace {
 
-std::pair<const Graph, const Query> parse(int argc, char **argv) {
+std::pair<const Graph, const QueryRequest> parse(int argc, char **argv) {
   std::filesystem::path repo = ".";
   std::filesystem::path snapshot;
 
-  Query q;
+  QueryRequest q;
 
   if (argc < 2) {
     // clang-format off
